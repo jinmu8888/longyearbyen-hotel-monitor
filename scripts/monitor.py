@@ -638,4 +638,58 @@ def main() -> None:
             for hotel in HOTELS:
                 try:
                     cached_token = history["meta"]["property_tokens"].get(hotel["id"])
-                    serp_results, token
+                    serp_results, token = fetch_serpapi_for_hotel(api_key=serpapi_key, hotel=hotel, cached_token=cached_token)
+                    if token:
+                        history["meta"]["property_tokens"][hotel["id"]] = token
+                    curr_results.extend(serp_results)
+                except Exception as exc:
+                    curr_results.append(
+                        {
+                            "hotel_id": hotel["id"],
+                            "hotel": hotel["name"],
+                            "platform": "GoogleHotels (聚合)",
+                            "status": "error",
+                            "price": None,
+                            "currency": CURRENCY,
+                            "remaining": None,
+                            "room_name": None,
+                            "note": f"SerpApi 调用失败: {str(exc)[:100]}",
+                            "url": hotel["official_url"],
+                        }
+                    )
+            history["meta"]["last_serpapi_ts"] = timestamp
+        else:
+            # 本轮跳过 SerpApi 以省额度，沿用上一条记录中的聚合展示结果
+            if history["records"]:
+                prev_serp = [
+                    r for r in history["records"][-1].get("results", [])
+                    if r.get("platform", "").startswith("GoogleHotels")
+                ]
+                for item in prev_serp:
+                    copied = dict(item)
+                    copied["cached"] = True
+                    if "(节流缓存)" not in (copied.get("note") or ""):
+                        copied["note"] = f"{copied.get('note', '')} (节流缓存)".strip()
+                    curr_results.append(copied)
+
+    alerts = evaluate_and_update_state(history["meta"]["last_state"], curr_results)
+    if alerts or force_notify:
+        subject = (
+            f"【放房/降价提醒】朗伊尔城双酒店监控 ({CHECK_IN})"
+            if alerts
+            else f"【监控测试】朗伊尔城双酒店状态报告 ({CHECK_IN})"
+        )
+        send_email(subject, alerts, curr_results)
+    else:
+        print("本次无放房或降价变动，不发送邮件。")
+
+    record = {"timestamp": timestamp, "results": curr_results}
+    history["records"].append(record)
+    history["records"] = history["records"][-MAX_HISTORY:]
+    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+    DATA_FILE.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(record, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
