@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gjestehuset 102 双床间监控看板</title>
+  <title>朗伊尔城酒店监控看板</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <style>
     :root {
@@ -16,61 +16,59 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg); color: var(--text); line-height: 1.6; padding: 24px;
     }
-    .container { max-width: 1080px; margin: 0 auto; }
+    .container { max-width: 1120px; margin: 0 auto; }
     header {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 12px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+      margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
     }
-    h1 { font-size: 1.5rem; }
-    .meta { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    h1 { font-size: 1.55rem; }
+    .meta { color: var(--muted); font-size: 0.9rem; margin-top: 6px; }
+    .hotel-section { margin-bottom: 28px; }
+    .hotel-header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; margin-bottom: 14px;
+    }
+    .hotel-title { font-size: 1.2rem; font-weight: 700; }
+    .hotel-sub { color: var(--muted); font-size: 0.85rem; margin-left: 8px; font-weight: 400; }
     .links a {
-      display: inline-block; padding: 8px 14px; margin-left: 8px; border-radius: 8px;
-      background: #1d4ed8; color: #fff; text-decoration: none; font-size: 0.85rem;
+      display: inline-block; padding: 6px 12px; margin-left: 6px; border-radius: 8px;
+      background: #1d4ed8; color: #fff; text-decoration: none; font-size: 0.82rem;
     }
     .links a.secondary { background: var(--card); border: 1px solid var(--border); }
     .grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 16px; margin-bottom: 24px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
     }
     .card {
       background: var(--card); border: 1px solid var(--border);
-      border-radius: 12px; padding: 18px;
+      border-radius: 12px; padding: 16px;
     }
-    .platform-title { font-size: 1rem; font-weight: 600; display: flex; justify-content: space-between; }
+    .platform-title { font-size: 0.95rem; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .badge {
-      padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600;
+      padding: 2px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; white-space: nowrap;
     }
     .badge.available { background: rgba(16,185,129,.2); color: var(--green); }
     .badge.sold_out { background: rgba(239,68,68,.2); color: var(--red); }
     .badge.blocked, .badge.error, .badge.unknown { background: rgba(245,158,11,.2); color: var(--amber); }
-    .price { font-size: 1.8rem; font-weight: 700; margin: 12px 0 4px; }
-    .sub { font-size: 0.85rem; color: var(--muted); }
+    .price { font-size: 1.65rem; font-weight: 700; margin: 10px 0 4px; }
+    .sub { font-size: 0.83rem; color: var(--muted); }
     .panel {
       background: var(--card); border: 1px solid var(--border);
       border-radius: 12px; padding: 20px; margin-bottom: 24px;
     }
     .panel h2 { font-size: 1.1rem; margin-bottom: 14px; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
     th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; }
     th { color: var(--muted); font-weight: 500; }
-    .empty { color: var(--muted); text-align: center; padding: 36px 0; }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <div>
-        <h1>❄️ Gjestehuset 102 双床间监控看板</h1>
-        <div class="meta" id="metaText">目标日期：2027-02-17 → 2027-02-18 · 正在加载数据...</div>
-      </div>
-      <div class="links">
-        <a href="https://www.trip.com/hotels/longyearbyen-hotel-detail-4381126/gjestehuset-102/?checkIn=2027-02-17&checkOut=2027-02-18&adult=2&crn=1" target="_blank">Trip.com</a>
-        <a href="https://www.agoda.com/gjestehuset-102/hotel/longyearbyen-no.html?checkIn=2027-02-17&los=1&rooms=1&adults=2" target="_blank">Agoda</a>
-        <a class="secondary" href="https://book.gjestehuset102.no/en/accommodation/list" target="_blank">酒店官网</a>
-      </div>
+      <h1>❄️ 朗伊尔城酒店双床间监控看板</h1>
+      <div class="meta" id="metaText">目标日期：2027-02-17 → 2027-02-18 · 正在加载数据...</div>
     </header>
 
-    <section class="grid" id="cards"></section>
+    <div id="hotelSections"></div>
 
     <section class="panel">
       <h2>📈 历史价格趋势</h2>
@@ -82,7 +80,7 @@
       <div style="overflow-x:auto;">
         <table>
           <thead>
-            <tr><th>检查时间（本地）</th><th>平台</th><th>状态</th><th>价格</th><th>余量</th><th>说明</th></tr>
+            <tr><th>检查时间（本地）</th><th>酒店</th><th>平台</th><th>状态</th><th>价格</th><th>余量</th><th>说明</th></tr>
           </thead>
           <tbody id="historyBody"></tbody>
         </table>
@@ -99,8 +97,37 @@
       unknown: "未匹配房型"
     };
 
+    const HOTEL_CONFIG = [
+      {
+        id: "gjestehuset_102",
+        name: "Gjestehuset 102",
+        icon: "🏨",
+        room: "双床间 (Standard Twin Room)",
+        links: [
+          { label: "Trip.com", url: "https://www.trip.com/hotels/longyearbyen-hotel-detail-4381126/gjestehuset-102/?checkIn=2027-02-17&checkOut=2027-02-18&adult=2&crn=1" },
+          { label: "Agoda", url: "https://www.agoda.com/gjestehuset-102/hotel/longyearbyen-no.html?checkIn=2027-02-17&los=1&rooms=1&adults=2" },
+          { label: "酒店官网", url: "https://book.gjestehuset102.no/en/accommodation/list", secondary: true }
+        ]
+      },
+      {
+        id: "coal_miners_cabins",
+        name: "Coal Miners' Cabins",
+        icon: "⛏️",
+        room: "13㎡ 带洗手池双床间 (Large Twin Room)",
+        links: [
+          { label: "官网直订", url: "https://hurtigrutensvalbard.com/en/book/room?mode=hotel&hotelId=LYRCMC&from=2027-02-17&to=2027-02-18" },
+          { label: "Trip.com", url: "https://www.trip.com/hotels/longyearbyen-hotel-detail-10719318/coal-miners-cabins/?checkIn=2027-02-17&checkOut=2027-02-18&adult=2&crn=1" },
+          { label: "Agoda", url: "https://www.agoda.com/coal-miners-cabins/hotel/longyearbyen-no.html?checkIn=2027-02-17&los=1&rooms=1&adults=2", secondary: true }
+        ]
+      }
+    ];
+
     function fmtTime(iso) {
       return new Date(iso).toLocaleString("zh-CN", { hour12: false });
+    }
+
+    function normalizeHotelName(r) {
+      return r.hotel || "Gjestehuset 102";
     }
 
     async function init() {
@@ -109,38 +136,56 @@
         if (!res.ok) throw new Error("尚未生成数据文件，请先在 GitHub Actions 手动运行一次任务。");
         const data = await res.json();
         const records = data.records || [];
-
-        if (!records.length) {
-          document.getElementById("cards").innerHTML = `<div class="card empty">暂无记录，请先运行一次 GitHub Actions。</div>`;
-          return;
-        }
+        if (!records.length) return;
 
         const latest = records[records.length - 1];
         document.getElementById("metaText").textContent =
-          `目标日期：${data.meta.check_in} → ${data.meta.check_out} · 房型：${data.meta.room_target} · 最近更新：${fmtTime(latest.timestamp)}`;
+          `目标日期：${data.meta.check_in} → ${data.meta.check_out} · 2 成人 · 最近更新：${fmtTime(latest.timestamp)}`;
 
-        // 渲染最新状态卡片
-        document.getElementById("cards").innerHTML = latest.results.map(r => `
-          <div class="card">
-            <div class="platform-title">
-              <span>${r.platform}</span>
-              <span class="badge ${r.status}">${STATUS_MAP[r.status] || r.status}</span>
+        // 按酒店分组渲染卡片
+        document.getElementById("hotelSections").innerHTML = HOTEL_CONFIG.map(h => {
+          const items = latest.results.filter(r => (r.hotel_id === h.id) || (normalizeHotelName(r) === h.name));
+          const cardsHtml = items.length ? items.map(r => `
+            <div class="card">
+              <div class="platform-title">
+                <span>${r.platform}</span>
+                <span class="badge ${r.status}">${STATUS_MAP[r.status] || r.status}</span>
+              </div>
+              <div class="price">${r.price !== null ? `${r.price} <span style="font-size:0.95rem;color:#94a3b8">${r.currency}</span>` : "—"}</div>
+              <div class="sub">余量：${r.remaining !== null ? `仅剩 ${r.remaining} 间` : "未显示"}</div>
+              <div class="sub" style="margin-top:4px;">${r.room_name || r.note || ""}</div>
             </div>
-            <div class="price">${r.price !== null ? `${r.price} <span style="font-size:1rem;color:#94a3b8">${r.currency}</span>` : "—"}</div>
-            <div class="sub">余量：${r.remaining !== null ? `仅剩 ${r.remaining} 间` : "未显示"}</div>
-            <div class="sub" style="margin-top:4px;">${r.room_name || r.note || ""}</div>
-          </div>
-        `).join("");
+          `).join("") : `<div class="card"><div class="sub">等待下一次 Actions 抓取该酒店数据...</div></div>`;
 
-        // 渲染价格走势图
+          const linksHtml = h.links.map(l =>
+            `<a class="${l.secondary ? 'secondary' : ''}" href="${l.url}" target="_blank">${l.label}</a>`
+          ).join("");
+
+          return `
+            <section class="hotel-section">
+              <div class="hotel-header">
+                <div>
+                  <span class="hotel-title">${h.icon} ${h.name}</span>
+                  <span class="hotel-sub">${h.room}</span>
+                </div>
+                <div class="links">${linksHtml}</div>
+              </div>
+              <div class="grid">${cardsHtml}</div>
+            </section>
+          `;
+        }).join("");
+
+        // 价格趋势图
         const labels = records.map(r => fmtTime(r.timestamp).slice(5, 16));
-        const platforms = [...new Set(records.flatMap(r => r.results.map(x => x.platform)))];
-        const palette = ["#38bdf8", "#10b981", "#f59e0b", "#c084fc", "#f43f5e"];
+        const seriesKeys = [...new Set(records.flatMap(r =>
+          r.results.map(x => `${normalizeHotelName(x)} · ${x.platform}`)
+        ))];
+        const palette = ["#38bdf8", "#10b981", "#f59e0b", "#c084fc", "#f43f5e", "#2dd4bf", "#fb7185"];
 
-        const datasets = platforms.map((plat, i) => ({
-          label: plat,
+        const datasets = seriesKeys.map((key, i) => ({
+          label: key,
           data: records.map(rec => {
-            const found = rec.results.find(x => x.platform === plat);
+            const found = rec.results.find(x => `${normalizeHotelName(x)} · ${x.platform}` === key);
             return found && found.status === "available" ? found.price : null;
           }),
           borderColor: palette[i % palette.length],
@@ -162,13 +207,14 @@
           }
         });
 
-        // 渲染最近 30 条记录
+        // 最近抓取记录表
         const rows = [];
-        [...records].reverse().slice(0, 15).forEach(rec => {
+        [...records].reverse().slice(0, 12).forEach(rec => {
           rec.results.forEach(r => {
             rows.push(`
               <tr>
                 <td>${fmtTime(rec.timestamp)}</td>
+                <td><b>${normalizeHotelName(r)}</b></td>
                 <td>${r.platform}</td>
                 <td><span class="badge ${r.status}">${STATUS_MAP[r.status] || r.status}</span></td>
                 <td>${r.price !== null ? `${r.price} ${r.currency}` : "—"}</td>
