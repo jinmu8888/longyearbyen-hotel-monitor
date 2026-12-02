@@ -32,6 +32,7 @@ HOTELS = [
         "serpapi_query": "Gjestehuset 102 Longyearbyen",
         "match_mode": "g102_twin",
         "urls": {
+            "官网直订": "https://book.gjestehuset102.no/en/accommodation/list",
             "Trip.com": (
                 f"https://www.trip.com/hotels/longyearbyen-hotel-detail-4381126/gjestehuset-102/"
                 f"?checkIn={CHECK_IN}&checkOut={CHECK_OUT}&adult={ADULTS}&crn=1&curr={CURRENCY}"
@@ -80,7 +81,6 @@ G102_TWIN_PATTERNS = [
 CMC_LARGE_DIRECT_PATTERNS = [
     r"large\s+twin\s+room(?:\s+with\s+shared\s+bathroom)?",
     r"stort\s+twin\s+rom",
-    r"large\s+room(?:s)?",
     r"豪华双床|大号双床|高级双床",
 ]
 
@@ -96,6 +96,11 @@ CMC_EXCLUDE_RE = re.compile(
 
 CMC_SINK_OR_13M2_RE = re.compile(
     r"large|stort|13\s*(?:m²|m2|㎡)|15\s*(?:m²|m2|㎡)|140\s*(?:sq|ft)|161\s*(?:sq|ft)|sink|washbasin|egen\s+vask|洗手池|洗漱台|洗脸盆",
+    re.IGNORECASE,
+)
+
+CMC_NEXT_ROOM_RE = re.compile(
+    r"\b(?:economy\s+twin|standard\s+twin|single\s+room|double\s+room|triple\s+room|family\s+room|arctic\s+room)\b",
     re.IGNORECASE,
 )
 
@@ -120,6 +125,7 @@ SOLD_OUT_KEYWORDS = [
     "change dates",
     "try different dates",
     "unavailable for your dates",
+    "not available",
     "已售罄",
     "已订完",
     "无房",
@@ -128,29 +134,43 @@ SOLD_OUT_KEYWORDS = [
 ]
 
 
-def parse_price_and_currency(text: str, default_currency: str) -> tuple[Optional[float], str]:
-    """从文本片段中提取价格与币种（兼容 NOK 空格千分位及常见币种）"""
-    num_pat = r"(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d{3,6}(?:\.\d{1,2})?)"
+def clean_price_number(raw: str) -> Optional[float]:
+    s = raw.strip().replace("\u00a0", " ")
+    # 兼容欧式两位小数逗号（如 153,19）与千分位逗号（如 1,467）
+    if re.search(r",\d{2}$", s) and "." not in s:
+        s = re.sub(r"[\s.]", "", s).replace(",", ".")
+    else:
+        s = re.sub(r"[,\s]", "", s)
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def parse_all_prices(text: str) -> List[tuple[float, str]]:
+    """提取文本中所有带币种标记的合理价格"""
+    num_pat = r"(\d{1,3}(?:[,\s\u00a0]\d{3})+(?:[.,]\d{1,2})?|\d{2,6}(?:[.,]\d{1,2})?)"
     patterns = [
         (r"(NOK|kr)\s*" + num_pat, "NOK"),
         (num_pat + r"\s*(NOK|kr)\b", "NOK"),
-        (r"(CNY|RMB|¥|￥)\s*" + num_pat, "CNY"),
-        (num_pat + r"\s*(CNY|RMB|元)", "CNY"),
         (r"(EUR|€)\s*" + num_pat, "EUR"),
         (num_pat + r"\s*(EUR|€)", "EUR"),
+        (r"(CNY|RMB|¥|￥)\s*" + num_pat, "CNY"),
+        (num_pat + r"\s*(CNY|RMB|元)", "CNY"),
         (r"(USD|\$)\s*" + num_pat, "USD"),
     ]
     candidates = []
     for pat, curr in patterns:
         for m in re.finditer(pat, text, re.IGNORECASE):
-            raw_num = m.group(2) if m.group(1).isalpha() or m.group(1) in "¥￥€$" else m.group(1)
-            cleaned = re.sub(r"[,\s]", "", raw_num)
-            try:
-                val = float(cleaned)
-                if val >= 50:
-                    candidates.append((val, curr))
-            except ValueError:
-                continue
+            raw_num = m.group(2) if (m.group(1).isalpha() or m.group(1) in "¥￥€$") else m.group(1)
+            val = clean_price_number(raw_num)
+            if val is not None and val >= 50:
+                candidates.append((val, curr))
+    return candidates
+
+
+def parse_price_and_currency(text: str, default_currency: str) -> tuple[Optional[float], str]:
+    candidates = parse_all_prices(text)
     if not candidates:
         return None, default_currency
     best = min(candidates, key=lambda x: x[0])
@@ -171,9 +191,319 @@ def parse_remaining_from_text(text: str) -> Optional[int]:
     return None
 
 
-def analyze_page(body_text: str, hotel: Dict[str, Any], platform: str, url: str) -> Dict[str, Any]:
+def dismiss_cookie_banners(page) -> None:
+    """尝试关闭常见 Cookie 同意弹窗"""
+    selectors = [
+        "button:has-text('Accept all')",
+        "button:has-text('Allow all')",
+        "button:has-text('Accept cookies')",
+        "button:has-text('Accept')",
+        "button:has-text('Agree')",
+        "button:has-text('Got it')",
+        "button:has-text('OK')",
+    ]
+    for sel in selectors:
+        try:
+            btn = page.locator(sel).first
+            if btn.is_visible(timeout=800):
+                btn.click(timeout=1200)
+                page.wait_for_timeout(500)
+                return
+        except Exception:
+            continue
+
+
+def scrape_g102_official(context, hotel: Dict[str, Any], url: str) -> Dict[str, Any]:
+    """专用解析：Gjestehuset 102 官网直订（自动选日期 + 截断周日历防误报）"""
+    page = context.new_page()
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(4500)
+        dismiss_cookie_banners(page)
+
+        # 1. 打开日期选择器
+        date_opened = False
+        for sel in [
+            "input[placeholder*='Choose date' i]",
+            "input[placeholder*='date' i]",
+            "text=Choose date",
+            "[class*='date' i] input",
+        ]:
+            try:
+                loc = page.locator(sel).first
+                if loc.is_visible(timeout=1500):
+                    loc.click(timeout=2000)
+                    page.wait_for_timeout(1000)
+                    date_opened = True
+                    break
+            except Exception:
+                continue
+
+        # 2. 翻页至 2027 年 2 月并点击 17、18 日
+        if date_opened:
+            for _ in range(20):
+                try:
+                    txt = page.inner_text("body")
+                    if re.search(r"february\s*2027|feb\s*2027", txt, re.IGNORECASE):
+                        break
+                except Exception:
+                    break
+                clicked_next = False
+                for next_sel in [
+                    "button[aria-label*='next' i]",
+                    "[class*='next' i]:not(:has-text('Next week'))",
+                    "button:has-text('›')",
+                    "button:has-text('>')",
+                    "button:has-text('→')",
+                ]:
+                    try:
+                        nb = page.locator(next_sel).first
+                        if nb.is_visible(timeout=600):
+                            nb.click(timeout=1000)
+                            page.wait_for_timeout(250)
+                            clicked_next = True
+                            break
+                    except Exception:
+                        continue
+                if not clicked_next:
+                    break
+
+            # 点击 17 日和 18 日
+            for day_num, iso_date in [("17", CHECK_IN), ("18", CHECK_OUT)]:
+                day_clicked = False
+                for day_sel in [
+                    f"[data-date='{iso_date}']",
+                    f"[aria-label*='February {day_num}, 2027' i]",
+                    f"[aria-label*='{day_num} February 2027' i]",
+                ]:
+                    try:
+                        dl = page.locator(day_sel).first
+                        if dl.is_visible(timeout=500):
+                            dl.click(timeout=1000)
+                            page.wait_for_timeout(300)
+                            day_clicked = True
+                            break
+                    except Exception:
+                        continue
+                if not day_clicked:
+                    # 兜底：在包含 February 2027 的日历面板内精确点击日期数字
+                    try:
+                        cal_panel = page.locator("div, table, section").filter(
+                            has_text=re.compile(r"February\s*2027", re.IGNORECASE)
+                        ).last
+                        cal_panel.get_by_text(day_num, exact=True).first.click(timeout=1500)
+                        page.wait_for_timeout(300)
+                    except Exception:
+                        pass
+
+            # 3. 点击 Search 按钮
+            for search_sel in ["button:has-text('Search')", "input[value='Search']", "text=Search"]:
+                try:
+                    sb = page.locator(search_sel).first
+                    if sb.is_visible(timeout=1200):
+                        sb.click(timeout=2000)
+                        break
+                except Exception:
+                    continue
+
+            page.wait_for_timeout(6500)
+
+        body_text = page.inner_text("body")
+        lower_text = body_text.lower()
+        print(f"[DEBUG G102官网] URL={page.url}")
+        print(f"[DEBUG G102官网] 文本前450字={re.sub(r'\\s+', ' ', body_text)[:450]}")
+
+        date_confirmed = (
+            re.search(r"feb\s*17|17\s*feb|2027-02-17", lower_text) is not None
+            and "haven't selected any dates" not in lower_text
+        )
+        if not date_confirmed:
+            return {
+                "hotel_id": hotel["id"],
+                "hotel": hotel["name"],
+                "platform": "官网直订",
+                "status": "unknown",
+                "price": None,
+                "currency": "NOK",
+                "remaining": None,
+                "room_name": None,
+                "note": "官网日期选择未自动生效（请看 Actions 日志微调）",
+                "url": url,
+            }
+
+        if "no rooms available for the selected dates" in lower_text or "unfortunately, there are no rooms available" in lower_text:
+            return {
+                "hotel_id": hotel["id"],
+                "hotel": hotel["name"],
+                "platform": "官网直订",
+                "status": "sold_out",
+                "price": None,
+                "currency": "NOK",
+                "remaining": 0,
+                "room_name": hotel["room_target"],
+                "note": "官网确认 2/17-2/18 全部无房",
+                "url": page.url or url,
+            }
+
+        # 关键防误报：截断下方“Previous week”周历区域，避免把前后几天价格当成 2/17 可订
+        top_section = re.split(r"previous\s+week", body_text, maxsplit=1, flags=re.IGNORECASE)[0]
+        matches = []
+        for pat in G102_TWIN_PATTERNS:
+            for m in re.finditer(pat, top_section, re.IGNORECASE):
+                snippet = top_section[m.start() : m.start() + 500]
+                if any(k in snippet[:220].lower() for k in SOLD_OUT_KEYWORDS):
+                    continue
+                price, curr = parse_price_and_currency(snippet, "NOK")
+                if price is not None:
+                    matches.append(
+                        {
+                            "room_name": m.group(0).strip(),
+                            "price": price,
+                            "currency": curr,
+                            "remaining": parse_remaining_from_text(snippet),
+                        }
+                    )
+
+        if matches:
+            best = min(matches, key=lambda x: x["price"])
+            return {
+                "hotel_id": hotel["id"],
+                "hotel": hotel["name"],
+                "platform": "官网直订",
+                "status": "available",
+                "price": best["price"],
+                "currency": best["currency"],
+                "remaining": best["remaining"],
+                "room_name": best["room_name"],
+                "note": "官网检测到双床间可订",
+                "url": page.url or url,
+            }
+
+        return {
+            "hotel_id": hotel["id"],
+            "hotel": hotel["name"],
+            "platform": "官网直订",
+            "status": "sold_out",
+            "price": None,
+            "currency": "NOK",
+            "remaining": 0,
+            "room_name": hotel["room_target"],
+            "note": "官网该日期双床间暂无可订",
+            "url": page.url or url,
+        }
+    except Exception as exc:
+        return {
+            "hotel_id": hotel["id"],
+            "hotel": hotel["name"],
+            "platform": "官网直订",
+            "status": "error",
+            "price": None,
+            "currency": "NOK",
+            "remaining": None,
+            "room_name": None,
+            "note": f"官网抓取异常: {str(exc)[:100]}",
+            "url": url,
+        }
+    finally:
+        page.close()
+
+
+def analyze_cmc_official(body_text: str, hotel: Dict[str, Any], url: str) -> Dict[str, Any]:
+    """专用解析：Coal Miners' Cabins 官网直订（精准锁定 Large Twin Room 卡片）"""
     lower_text = body_text.lower()
-    default_curr = "NOK" if platform == "官网直订" else CURRENCY
+    if len(body_text.strip()) < 250 or any(k in lower_text for k in BLOCK_KEYWORDS):
+        return {
+            "hotel_id": hotel["id"],
+            "hotel": hotel["name"],
+            "platform": "官网直订",
+            "status": "blocked",
+            "price": None,
+            "currency": "EUR",
+            "remaining": None,
+            "room_name": None,
+            "note": "官网触发风控或未完整加载",
+            "url": url,
+        }
+
+    # 打印顶部日期摘要用于排查晚数/人数
+    header_preview = re.sub(r"\s+", " ", body_text)[:350]
+    print(f"[DEBUG CMC官网] 页面顶部={header_preview}")
+
+    matches = []
+    for m in re.finditer(r"large\s+twin\s+room", body_text, re.IGNORECASE):
+        raw_chunk = body_text[m.start() : m.start() + 750]
+        # 截断在下一个房型名称之前，防止抓到别的房型价格
+        next_room = CMC_NEXT_ROOM_RE.search(raw_chunk, pos=30)
+        card_text = raw_chunk[: next_room.start()] if next_room else raw_chunk
+        print(f"[DEBUG CMC官网] Large Twin 卡片={re.sub(r'\\s+', ' ', card_text)[:350]}")
+
+        if any(k in card_text[:220].lower() for k in SOLD_OUT_KEYWORDS):
+            continue
+
+        all_prices = parse_all_prices(card_text)
+        if all_prices:
+            low_price, low_curr = min(all_prices, key=lambda x: x[0])
+            high_price, _ = max(all_prices, key=lambda x: x[0])
+            if len(all_prices) >= 2 and high_price > low_price:
+                note = f"官网含早：预付 {low_price} / 到店付 {high_price} {low_curr}"
+            else:
+                note = "官网含早可订（请确认取消政策）"
+            matches.append(
+                {
+                    "room_name": "Large Twin Room (13㎡带水池)",
+                    "price": low_price,
+                    "currency": low_curr,
+                    "remaining": parse_remaining_from_text(card_text),
+                    "note": note,
+                }
+            )
+
+    if matches:
+        best = min(matches, key=lambda x: x["price"])
+        return {
+            "hotel_id": hotel["id"],
+            "hotel": hotel["name"],
+            "platform": "官网直订",
+            "status": "available",
+            "price": best["price"],
+            "currency": best["currency"],
+            "remaining": best["remaining"],
+            "room_name": best["room_name"],
+            "note": best["note"],
+            "url": url,
+        }
+
+    if any(k in lower_text for k in SOLD_OUT_KEYWORDS):
+        return {
+            "hotel_id": hotel["id"],
+            "hotel": hotel["name"],
+            "platform": "官网直订",
+            "status": "sold_out",
+            "price": None,
+            "currency": "EUR",
+            "remaining": 0,
+            "room_name": hotel["room_target"],
+            "note": "官网该日期 Large Twin Room 暂无可订",
+            "url": url,
+        }
+
+    return {
+        "hotel_id": hotel["id"],
+        "hotel": hotel["name"],
+        "platform": "官网直订",
+        "status": "unknown",
+        "price": None,
+        "currency": "EUR",
+        "remaining": None,
+        "room_name": None,
+        "note": "官网已打开但未匹配到 Large Twin Room",
+        "url": url,
+    }
+
+
+def analyze_ota_page(body_text: str, hotel: Dict[str, Any], platform: str, url: str) -> Dict[str, Any]:
+    lower_text = body_text.lower()
+    default_curr = CURRENCY
 
     if len(body_text.strip()) < 250 or any(k in lower_text for k in BLOCK_KEYWORDS):
         return {
@@ -221,26 +551,25 @@ def analyze_page(body_text: str, hotel: Dict[str, Any], platform: str, url: str)
                     }
                 )
 
-        if platform != "官网直订":
-            for pat in CMC_GENERIC_TWIN_PATTERNS:
-                for m in re.finditer(pat, body_text, re.IGNORECASE):
-                    prefix = body_text[max(0, m.start() - 60) : m.start() + 80]
-                    snippet = body_text[m.start() : m.start() + 550]
-                    if CMC_EXCLUDE_RE.search(prefix) or CMC_EXCLUDE_RE.search(snippet[:200]):
-                        continue
-                    if not CMC_SINK_OR_13M2_RE.search(snippet[:320]):
-                        continue
-                    head_sold_out = any(k in snippet[:260].lower() for k in SOLD_OUT_KEYWORDS)
-                    price, curr = (None, default_curr) if head_sold_out else parse_price_and_currency(snippet, default_curr)
-                    matches.append(
-                        {
-                            "room_name": f"{m.group(0).strip()} (13㎡带水池)",
-                            "price": price,
-                            "currency": curr,
-                            "remaining": parse_remaining_from_text(snippet),
-                            "sold_out": head_sold_out,
-                        }
-                    )
+        for pat in CMC_GENERIC_TWIN_PATTERNS:
+            for m in re.finditer(pat, body_text, re.IGNORECASE):
+                prefix = body_text[max(0, m.start() - 60) : m.start() + 80]
+                snippet = body_text[m.start() : m.start() + 550]
+                if CMC_EXCLUDE_RE.search(prefix) or CMC_EXCLUDE_RE.search(snippet[:200]):
+                    continue
+                if not CMC_SINK_OR_13M2_RE.search(snippet[:320]):
+                    continue
+                head_sold_out = any(k in snippet[:260].lower() for k in SOLD_OUT_KEYWORDS)
+                price, curr = (None, default_curr) if head_sold_out else parse_price_and_currency(snippet, default_curr)
+                matches.append(
+                    {
+                        "room_name": f"{m.group(0).strip()} (13㎡带水池)",
+                        "price": price,
+                        "currency": curr,
+                        "remaining": parse_remaining_from_text(snippet),
+                        "sold_out": head_sold_out,
+                    }
+                )
 
     priced = [x for x in matches if x["price"] is not None and not x["sold_out"]]
     if priced:
@@ -293,6 +622,7 @@ def scrape_all_with_playwright() -> List[Dict[str, Any]]:
             headless=True,
             args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
         )
+        # 使用挪威时区 + 欧洲语区，避免日期偏移及美区货币/晚数异常
         context = browser.new_context(
             user_agent=(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -300,7 +630,9 @@ def scrape_all_with_playwright() -> List[Dict[str, Any]]:
                 "Chrome/131.0.0.0 Safari/537.36"
             ),
             viewport={"width": 1366, "height": 900},
-            locale="en-US",
+            locale="en-GB",
+            timezone_id="Europe/Oslo",
+            extra_http_headers={"Accept-Language": "en-GB,en;q=0.9"},
         )
         context.add_init_script(
             "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
@@ -308,14 +640,22 @@ def scrape_all_with_playwright() -> List[Dict[str, Any]]:
 
         for hotel in HOTELS:
             for platform, url in hotel["urls"].items():
+                if hotel["id"] == "gjestehuset_102" and platform == "官网直订":
+                    results.append(scrape_g102_official(context, hotel, url))
+                    continue
+
                 page = context.new_page()
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=45000)
                     page.wait_for_timeout(8500)
+                    dismiss_cookie_banners(page)
                     page.mouse.wheel(0, 1400)
                     page.wait_for_timeout(3000)
                     body_text = page.inner_text("body")
-                    results.append(analyze_page(body_text, hotel, platform, url))
+                    if hotel["id"] == "coal_miners_cabins" and platform == "官网直订":
+                        results.append(analyze_cmc_official(body_text, hotel, url))
+                    else:
+                        results.append(analyze_ota_page(body_text, hotel, platform, url))
                 except PlaywrightTimeout:
                     results.append(
                         {
@@ -324,7 +664,7 @@ def scrape_all_with_playwright() -> List[Dict[str, Any]]:
                             "platform": platform,
                             "status": "blocked",
                             "price": None,
-                            "currency": "NOK" if platform == "官网直订" else CURRENCY,
+                            "currency": "EUR" if platform == "官网直订" else CURRENCY,
                             "remaining": None,
                             "room_name": None,
                             "note": "页面加载超时",
@@ -339,7 +679,7 @@ def scrape_all_with_playwright() -> List[Dict[str, Any]]:
                             "platform": platform,
                             "status": "error",
                             "price": None,
-                            "currency": "NOK" if platform == "官网直订" else CURRENCY,
+                            "currency": "EUR" if platform == "官网直订" else CURRENCY,
                             "remaining": None,
                             "room_name": None,
                             "note": f"抓取异常: {str(exc)[:100]}",
@@ -391,7 +731,6 @@ def fetch_serpapi_for_hotel(
 
     offers = data.get("prices", []) or data.get("featured_prices", [])
     parsed = []
-    # 使用 trip.com 精确匹配，避免混入 Etrip.net
     allowed_sources = ["trip.com", "ctrip", "agoda", "booking", "gjestehuset", "hurtigruten", "svalbard", "coal"]
 
     for offer in offers:
@@ -540,7 +879,6 @@ def evaluate_and_update_state(
                         )
                         new_ref_price = price
                 elif price and prev.get("currency") != curr:
-                    # 币种变化时重置基准价，避免误报
                     new_ref_price = price
 
                 prev_rem = prev.get("remaining")
@@ -597,7 +935,6 @@ def send_email(subject: str, alerts: List[str], results: List[Dict[str, Any]]) -
     links_html = "".join(
         f"<p><b>{h['name']}</b>："
         + " · ".join(f"<a href='{u}'>{p}</a>" for p, u in h["urls"].items())
-        + (f" · <a href='{h['official_url']}'>酒店官网</a>" if "官网直订" not in h["urls"] else "")
         + "</p>"
         for h in HOTELS
     )
