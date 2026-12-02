@@ -53,11 +53,17 @@ BLOCK_KEYWORDS = [
 SOLD_OUT_KEYWORDS = [
     "sold out",
     "no rooms available",
+    "no available rooms",
     "fully booked",
     "we're sold out",
+    "change dates",
+    "try different dates",
+    "unavailable for your dates",
     "已售罄",
+    "已订完",
     "无房",
-    "暂无可订房型",
+    "暂无可订",
+    "满房",
 ]
 
 
