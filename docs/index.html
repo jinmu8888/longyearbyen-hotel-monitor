@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gjestehuset 102 双床间监控看板</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --border: #334155;
+      --text: #f8fafc; --muted: #94a3b8;
+      --green: #10b981; --red: #ef4444; --amber: #f59e0b; --blue: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.6; padding: 24px;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.5rem; }
+    .meta { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .links a {
+      display: inline-block; padding: 8px 14px; margin-left: 8px; border-radius: 8px;
+      background: #1d4ed8; color: #fff; text-decoration: none; font-size: 0.85rem;
+    }
+    .links a.secondary { background: var(--card); border: 1px solid var(--border); }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px; margin-bottom: 24px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px;
+    }
+    .platform-title { font-size: 1rem; font-weight: 600; display: flex; justify-content: space-between; }
+    .badge {
+      padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600;
+    }
+    .badge.available { background: rgba(16,185,129,.2); color: var(--green); }
+    .badge.sold_out { background: rgba(239,68,68,.2); color: var(--red); }
+    .badge.blocked, .badge.error, .badge.unknown { background: rgba(245,158,11,.2); color: var(--amber); }
+    .price { font-size: 1.8rem; font-weight: 700; margin: 12px 0 4px; }
+    .sub { font-size: 0.85rem; color: var(--muted); }
+    .panel {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px; margin-bottom: 24px;
+    }
+    .panel h2 { font-size: 1.1rem; margin-bottom: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 500; }
+    .empty { color: var(--muted); text-align: center; padding: 36px 0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>❄️ Gjestehuset 102 双床间监控看板</h1>
+        <div class="meta" id="metaText">目标日期：2027-02-17 → 2027-02-18 · 正在加载数据...</div>
+      </div>
+      <div class="links">
+        <a href="https://www.trip.com/hotels/longyearbyen-hotel-detail-4381126/gjestehuset-102/?checkIn=2027-02-17&checkOut=2027-02-18&adult=2&crn=1" target="_blank">Trip.com</a>
+        <a href="https://www.agoda.com/gjestehuset-102/hotel/longyearbyen-no.html?checkIn=2027-02-17&los=1&rooms=1&adults=2" target="_blank">Agoda</a>
+        <a class="secondary" href="https://book.gjestehuset102.no/en/accommodation/list" target="_blank">酒店官网</a>
+      </div>
+    </header>
+
+    <section class="grid" id="cards"></section>
+
+    <section class="panel">
+      <h2>📈 历史价格趋势</h2>
+      <canvas id="priceChart" height="100"></canvas>
+    </section>
+
+    <section class="panel">
+      <h2>🕒 最近抓取记录</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr><th>检查时间（本地）</th><th>平台</th><th>状态</th><th>价格</th><th>余量</th><th>说明</th></tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const STATUS_MAP = {
+      available: "有房可订",
+      sold_out: "暂无可订",
+      blocked: "风控拦截",
+      error: "抓取异常",
+      unknown: "未匹配房型"
+    };
+
+    function fmtTime(iso) {
+      return new Date(iso).toLocaleString("zh-CN", { hour12: false });
+    }
+
+    async function init() {
+      try {
+        const res = await fetch(`./data/history.json?t=${Date.now()}`);
+        if (!res.ok) throw new Error("尚未生成数据文件，请先在 GitHub Actions 手动运行一次任务。");
+        const data = await res.json();
+        const records = data.records || [];
+
+        if (!records.length) {
+          document.getElementById("cards").innerHTML = `<div class="card empty">暂无记录，请先运行一次 GitHub Actions。</div>`;
+          return;
+        }
+
+        const latest = records[records.length - 1];
+        document.getElementById("metaText").textContent =
+          `目标日期：${data.meta.check_in} → ${data.meta.check_out} · 房型：${data.meta.room_target} · 最近更新：${fmtTime(latest.timestamp)}`;
+
+        // 渲染最新状态卡片
+        document.getElementById("cards").innerHTML = latest.results.map(r => `
+          <div class="card">
+            <div class="platform-title">
+              <span>${r.platform}</span>
+              <span class="badge ${r.status}">${STATUS_MAP[r.status] || r.status}</span>
+            </div>
+            <div class="price">${r.price !== null ? `${r.price} <span style="font-size:1rem;color:#94a3b8">${r.currency}</span>` : "—"}</div>
+            <div class="sub">余量：${r.remaining !== null ? `仅剩 ${r.remaining} 间` : "未显示"}</div>
+            <div class="sub" style="margin-top:4px;">${r.room_name || r.note || ""}</div>
+          </div>
+        `).join("");
+
+        // 渲染价格走势图
+        const labels = records.map(r => fmtTime(r.timestamp).slice(5, 16));
+        const platforms = [...new Set(records.flatMap(r => r.results.map(x => x.platform)))];
+        const palette = ["#38bdf8", "#10b981", "#f59e0b", "#c084fc", "#f43f5e"];
+
+        const datasets = platforms.map((plat, i) => ({
+          label: plat,
+          data: records.map(rec => {
+            const found = rec.results.find(x => x.platform === plat);
+            return found && found.status === "available" ? found.price : null;
+          }),
+          borderColor: palette[i % palette.length],
+          backgroundColor: palette[i % palette.length],
+          tension: 0.25,
+          spanGaps: true
+        }));
+
+        new Chart(document.getElementById("priceChart"), {
+          type: "line",
+          data: { labels, datasets },
+          options: {
+            responsive: true,
+            plugins: { legend: { labels: { color: "#cbd5e1" } } },
+            scales: {
+              x: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+              y: { ticks: { color: "#94a3b8" }, grid: { color: "#334155" } }
+            }
+          }
+        });
+
+        // 渲染最近 30 条记录
+        const rows = [];
+        [...records].reverse().slice(0, 15).forEach(rec => {
+          rec.results.forEach(r => {
+            rows.push(`
+              <tr>
+                <td>${fmtTime(rec.timestamp)}</td>
+                <td>${r.platform}</td>
+                <td><span class="badge ${r.status}">${STATUS_MAP[r.status] || r.status}</span></td>
+                <td>${r.price !== null ? `${r.price} ${r.currency}` : "—"}</td>
+                <td>${r.remaining !== null ? `${r.remaining} 间` : "—"}</td>
+                <td style="color:#94a3b8">${r.room_name || r.note || ""}</td>
+              </tr>
+            `);
+          });
+        });
+        document.getElementById("historyBody").innerHTML = rows.join("");
+      } catch (err) {
+        document.getElementById("metaText").textContent = err.message;
+      }
+    }
+    init();
+  </script>
+</body>
+</html>
