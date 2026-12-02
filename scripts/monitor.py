@@ -12,33 +12,90 @@ import requests
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
-# ==================== 监控目标配置 ====================
-HOTEL_NAME = "Gjestehuset 102"
+# ==================== 监控基础配置 ====================
 CHECK_IN = "2027-02-17"
 CHECK_OUT = "2027-02-18"
 ADULTS = 2
-CURRENCY = os.getenv("CURRENCY", "CNY")  # 可改为 EUR / NOK / USD
-
-TRIP_URL = (
-    f"https://www.trip.com/hotels/longyearbyen-hotel-detail-4381126/gjestehuset-102/"
-    f"?checkIn={CHECK_IN}&checkOut={CHECK_OUT}&adult={ADULTS}&crn=1&curr={CURRENCY}"
-)
-AGODA_URL = (
-    f"https://www.agoda.com/gjestehuset-102/hotel/longyearbyen-no.html"
-    f"?checkIn={CHECK_IN}&los=1&rooms=1&adults={ADULTS}&currencyCode={CURRENCY}"
-)
-OFFICIAL_URL = "https://book.gjestehuset102.no/en/accommodation/list"
+CURRENCY = os.getenv("CURRENCY", "CNY")  # Trip/Agoda/GoogleHotels 显示币种
+SERPAPI_MIN_INTERVAL_HOURS = 5.5  # 2 家酒店每 6 小时调一次 ≈ 240 次/月（不超 250 免费额度）
 
 DATA_FILE = Path("docs/data/history.json")
 MAX_HISTORY = 500
 
-# 匹配双床间的关键词（覆盖英/中文常见命名）
-TWIN_PATTERNS = [
+HOTELS = [
+    {
+        "id": "gjestehuset_102",
+        "name": "Gjestehuset 102",
+        "room_target": "双床间 (Standard Twin Room)",
+        "serpapi_query": "Gjestehuset 102 Longyearbyen",
+        "match_mode": "g102_twin",
+        "urls": {
+            "Trip.com": (
+                f"https://www.trip.com/hotels/longyearbyen-hotel-detail-4381126/gjestehuset-102/"
+                f"?checkIn={CHECK_IN}&checkOut={CHECK_OUT}&adult={ADULTS}&crn=1&curr={CURRENCY}"
+            ),
+            "Agoda": (
+                f"https://www.agoda.com/gjestehuset-102/hotel/longyearbyen-no.html"
+                f"?checkIn={CHECK_IN}&los=1&rooms=1&adults={ADULTS}&currencyCode={CURRENCY}"
+            ),
+        },
+        "official_url": "https://book.gjestehuset102.no/en/accommodation/list",
+    },
+    {
+        "id": "coal_miners_cabins",
+        "name": "Coal Miners' Cabins",
+        "room_target": "13㎡ 带洗手池双床间 (Large Twin Room)",
+        "serpapi_query": "Coal Miners' Cabins Longyearbyen",
+        "match_mode": "cmc_large_twin",
+        "urls": {
+            "官网直订": (
+                f"https://hurtigrutensvalbard.com/en/book/room"
+                f"?mode=hotel&hotelId=LYRCMC&from={CHECK_IN}&to={CHECK_OUT}"
+            ),
+            "Trip.com": (
+                f"https://www.trip.com/hotels/longyearbyen-hotel-detail-10719318/coal-miners-cabins/"
+                f"?checkIn={CHECK_IN}&checkOut={CHECK_OUT}&adult={ADULTS}&crn=1&curr={CURRENCY}"
+            ),
+            "Agoda": (
+                f"https://www.agoda.com/coal-miners-cabins/hotel/longyearbyen-no.html"
+                f"?checkIn={CHECK_IN}&los=1&rooms=1&adults={ADULTS}&currencyCode={CURRENCY}"
+            ),
+        },
+        "official_url": (
+            f"https://hurtigrutensvalbard.com/en/book/room"
+            f"?mode=hotel&hotelId=LYRCMC&from={CHECK_IN}&to={CHECK_OUT}"
+        ),
+    },
+]
+
+G102_TWIN_PATTERNS = [
     r"standard\s+twin\s+room(?:\s+with\s+private\s+sink)?",
     r"twin\s+room",
     r"2\s+single\s+beds",
     r"标准双床间|双床间|双床房",
 ]
+
+CMC_LARGE_DIRECT_PATTERNS = [
+    r"large\s+twin\s+room(?:\s+with\s+shared\s+bathroom)?",
+    r"stort\s+twin\s+rom",
+    r"large\s+room(?:s)?",
+    r"豪华双床|大号双床|高级双床",
+]
+
+CMC_GENERIC_TWIN_PATTERNS = [
+    r"twin\s+room(?:,\s*2\s+twin\s+beds)?",
+    r"双床间|双床房",
+]
+
+CMC_EXCLUDE_RE = re.compile(
+    r"economy|standard|triple|family|single\s+room|经济|标准|三人|家庭|\b(?:9|10)\s*(?:m²|m2|㎡)|\b(?:97|108)\s*(?:sq|ft)",
+    re.IGNORECASE,
+)
+
+CMC_SINK_OR_13M2_RE = re.compile(
+    r"large|stort|13\s*(?:m²|m2|㎡)|15\s*(?:m²|m2|㎡)|140\s*(?:sq|ft)|161\s*(?:sq|ft)|sink|washbasin|egen\s+vask|洗手池|洗漱台|洗脸盆",
+    re.IGNORECASE,
+)
 
 BLOCK_KEYWORDS = [
     "verify you are human",
@@ -54,6 +111,8 @@ SOLD_OUT_KEYWORDS = [
     "sold out",
     "no rooms available",
     "no available rooms",
+    "no availability",
+    "ingen tilgjengelighet",
     "fully booked",
     "we're sold out",
     "change dates",
@@ -67,24 +126,36 @@ SOLD_OUT_KEYWORDS = [
 ]
 
 
-def parse_price_from_text(text: str) -> Optional[float]:
-    """从文本片段中提取最像房价的数值"""
+def parse_price_and_currency(text: str, default_currency: str) -> tuple[Optional[float], str]:
+    """从文本片段中提取价格与币种（兼容 NOK 空格千分位及常见币种）"""
+    num_pat = r"(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d{3,6}(?:\.\d{1,2})?)"
     patterns = [
-        r"(?:CNY|RMB|¥|￥|EUR|€|USD|\$|NOK|kr)\s*([\d,]+(?:\.\d{1,2})?)",
-        r"([\d,]+(?:\.\d{1,2})?)\s*(?:CNY|EUR|USD|NOK|元)",
+        (r"(NOK|kr)\s*" + num_pat, "NOK"),
+        (num_pat + r"\s*(NOK|kr)\b", "NOK"),
+        (r"(CNY|RMB|¥|￥)\s*" + num_pat, "CNY"),
+        (num_pat + r"\s*(CNY|RMB|元)", "CNY"),
+        (r"(EUR|€)\s*" + num_pat, "EUR"),
+        (num_pat + r"\s*(EUR|€)", "EUR"),
+        (r"(USD|\$)\s*" + num_pat, "USD"),
     ]
-    prices = []
-    for pat in patterns:
+    candidates = []
+    for pat, curr in patterns:
         for m in re.finditer(pat, text, re.IGNORECASE):
-            val = float(m.group(1).replace(",", ""))
-            # 过滤明显不合理的极小数字（如面积 10m²、评分 9.0）
-            if val >= 50:
-                prices.append(val)
-    return min(prices) if prices else None
+            raw_num = m.group(2) if m.group(1).isalpha() or m.group(1) in "¥￥€$" else m.group(1)
+            cleaned = re.sub(r"[,\s]", "", raw_num)
+            try:
+                val = float(cleaned)
+                if val >= 50:
+                    candidates.append((val, curr))
+            except ValueError:
+                continue
+    if not candidates:
+        return None, default_currency
+    best = min(candidates, key=lambda x: x[0])
+    return best[0], best[1]
 
 
 def parse_remaining_from_text(text: str) -> Optional[int]:
-    """提取剩余房间数（如 'Only 2 left' / '仅剩 1 间'）"""
     patterns = [
         r"only\s+(\d+)\s+(?:room|rooms|left)",
         r"(\d+)\s+rooms?\s+left",
@@ -98,81 +169,126 @@ def parse_remaining_from_text(text: str) -> Optional[int]:
     return None
 
 
-def analyze_page_for_twin(body_text: str, platform: str, url: str) -> Dict[str, Any]:
-    """基于语义窗口解析双床间价格与余量，降低页面样式改版导致的失效风险"""
+def analyze_page(body_text: str, hotel: Dict[str, Any], platform: str, url: str) -> Dict[str, Any]:
     lower_text = body_text.lower()
+    default_curr = "NOK" if platform == "官网直订" else CURRENCY
 
-    if len(body_text.strip()) < 300 or any(k in lower_text for k in BLOCK_KEYWORDS):
+    if len(body_text.strip()) < 250 or any(k in lower_text for k in BLOCK_KEYWORDS):
         return {
+            "hotel_id": hotel["id"],
+            "hotel": hotel["name"],
             "platform": platform,
             "status": "blocked",
             "price": None,
-            "currency": CURRENCY,
+            "currency": default_curr,
             "remaining": None,
             "room_name": None,
             "note": "触发站点风控或页面未完整加载",
             "url": url,
         }
 
-    # 查找所有包含双床间关键词的位置，截取其后 600 字符作为该房型卡片的上下文
-    twin_matches = []
-    for pat in TWIN_PATTERNS:
-        for m in re.finditer(pat, body_text, re.IGNORECASE):
-            snippet = body_text[m.start() : m.start() + 650]
-            price = parse_price_from_text(snippet)
-            remaining = parse_remaining_from_text(snippet)
-            snippet_sold_out = any(k in snippet.lower() for k in SOLD_OUT_KEYWORDS)
-            twin_matches.append(
-                {
-                    "room_name": m.group(0).strip(),
-                    "price": price,
-                    "remaining": remaining,
-                    "sold_out": snippet_sold_out,
-                }
-            )
+    matches = []
+    if hotel["match_mode"] == "g102_twin":
+        for pat in G102_TWIN_PATTERNS:
+            for m in re.finditer(pat, body_text, re.IGNORECASE):
+                snippet = body_text[m.start() : m.start() + 600]
+                head_sold_out = any(k in snippet[:260].lower() for k in SOLD_OUT_KEYWORDS)
+                price, curr = (None, default_curr) if head_sold_out else parse_price_and_currency(snippet, default_curr)
+                matches.append(
+                    {
+                        "room_name": m.group(0).strip(),
+                        "price": price,
+                        "currency": curr,
+                        "remaining": parse_remaining_from_text(snippet),
+                        "sold_out": head_sold_out,
+                    }
+                )
+    else:
+        # Coal Miners' Cabins: 严格匹配 13㎡/15㎡ 带水池 Large Twin，排除 10㎡ Economy/Standard
+        for pat in CMC_LARGE_DIRECT_PATTERNS:
+            for m in re.finditer(pat, body_text, re.IGNORECASE):
+                snippet = body_text[m.start() : m.start() + 550]
+                head_sold_out = any(k in snippet[:260].lower() for k in SOLD_OUT_KEYWORDS)
+                price, curr = (None, default_curr) if head_sold_out else parse_price_and_currency(snippet, default_curr)
+                matches.append(
+                    {
+                        "room_name": m.group(0).strip(),
+                        "price": price,
+                        "currency": curr,
+                        "remaining": parse_remaining_from_text(snippet),
+                        "sold_out": head_sold_out,
+                    }
+                )
 
-    priced = [x for x in twin_matches if x["price"] is not None and not x["sold_out"]]
+        if platform != "官网直订":
+            for pat in CMC_GENERIC_TWIN_PATTERNS:
+                for m in re.finditer(pat, body_text, re.IGNORECASE):
+                    prefix = body_text[max(0, m.start() - 60) : m.start() + 80]
+                    snippet = body_text[m.start() : m.start() + 550]
+                    # 排除 Economy / Standard / 9㎡ / 10㎡ 无水池房型
+                    if CMC_EXCLUDE_RE.search(prefix) or CMC_EXCLUDE_RE.search(snippet[:200]):
+                        continue
+                    # 必须带有 13㎡ / 15㎡ / Large / sink 等特征才认定为带水池房型
+                    if not CMC_SINK_OR_13M2_RE.search(snippet[:320]):
+                        continue
+                    head_sold_out = any(k in snippet[:260].lower() for k in SOLD_OUT_KEYWORDS)
+                    price, curr = (None, default_curr) if head_sold_out else parse_price_and_currency(snippet, default_curr)
+                    matches.append(
+                        {
+                            "room_name": f"{m.group(0).strip()} (13㎡带水池)",
+                            "price": price,
+                            "currency": curr,
+                            "remaining": parse_remaining_from_text(snippet),
+                            "sold_out": head_sold_out,
+                        }
+                    )
+
+    priced = [x for x in matches if x["price"] is not None and not x["sold_out"]]
     if priced:
         best = min(priced, key=lambda x: x["price"])
         return {
+            "hotel_id": hotel["id"],
+            "hotel": hotel["name"],
             "platform": platform,
             "status": "available",
             "price": best["price"],
-            "currency": CURRENCY,
+            "currency": best["currency"],
             "remaining": best["remaining"],
             "room_name": best["room_name"],
-            "note": "检测到双床间可订",
+            "note": "检测到目标房型可订",
             "url": url,
         }
 
-    if any(k in lower_text for k in SOLD_OUT_KEYWORDS) or twin_matches:
+    if any(k in lower_text for k in SOLD_OUT_KEYWORDS) or matches:
         return {
+            "hotel_id": hotel["id"],
+            "hotel": hotel["name"],
             "platform": platform,
             "status": "sold_out",
             "price": None,
-            "currency": CURRENCY,
+            "currency": default_curr,
             "remaining": 0,
-            "room_name": "Standard Twin Room",
-            "note": "该日期双床间暂无可订房源",
+            "room_name": hotel["room_target"],
+            "note": "该日期目标房型暂无可订",
             "url": url,
         }
 
     return {
+        "hotel_id": hotel["id"],
+        "hotel": hotel["name"],
         "platform": platform,
         "status": "unknown",
         "price": None,
-        "currency": CURRENCY,
+        "currency": default_curr,
         "remaining": None,
         "room_name": None,
-        "note": "页面已打开但未匹配到双床间字段",
+        "note": "页面已打开但未匹配到目标房型（可能已售罄或文案变化）",
         "url": url,
     }
 
 
-def scrape_with_playwright() -> List[Dict[str, Any]]:
+def scrape_all_with_playwright() -> List[Dict[str, Any]]:
     results = []
-    targets = [("Trip.com", TRIP_URL), ("Agoda", AGODA_URL)]
-
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
@@ -191,53 +307,56 @@ def scrape_with_playwright() -> List[Dict[str, Any]]:
             "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
         )
 
-        for platform, url in targets:
-            page = context.new_page()
-            try:
-                page.goto(url, wait_until="domcontentloaded", timeout=45000)
-                page.wait_for_timeout(8000)
-                # 轻度向下滚动以触发房型列表懒加载
-                page.mouse.wheel(0, 1200)
-                page.wait_for_timeout(3000)
-                body_text = page.inner_text("body")
-                results.append(analyze_page_for_twin(body_text, platform, url))
-            except PlaywrightTimeout:
-                results.append(
-                    {
-                        "platform": platform,
-                        "status": "blocked",
-                        "price": None,
-                        "currency": CURRENCY,
-                        "remaining": None,
-                        "room_name": None,
-                        "note": "页面加载超时",
-                        "url": url,
-                    }
-                )
-            except Exception as exc:
-                results.append(
-                    {
-                        "platform": platform,
-                        "status": "error",
-                        "price": None,
-                        "currency": CURRENCY,
-                        "remaining": None,
-                        "room_name": None,
-                        "note": f"抓取异常: {str(exc)[:120]}",
-                        "url": url,
-                    }
-                )
-            finally:
-                page.close()
+        for hotel in HOTELS:
+            for platform, url in hotel["urls"].items():
+                page = context.new_page()
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(8500)
+                    page.mouse.wheel(0, 1400)
+                    page.wait_for_timeout(3000)
+                    body_text = page.inner_text("body")
+                    results.append(analyze_page(body_text, hotel, platform, url))
+                except PlaywrightTimeout:
+                    results.append(
+                        {
+                            "hotel_id": hotel["id"],
+                            "hotel": hotel["name"],
+                            "platform": platform,
+                            "status": "blocked",
+                            "price": None,
+                            "currency": "NOK" if platform == "官网直订" else CURRENCY,
+                            "remaining": None,
+                            "room_name": None,
+                            "note": "页面加载超时",
+                            "url": url,
+                        }
+                    )
+                except Exception as exc:
+                    results.append(
+                        {
+                            "hotel_id": hotel["id"],
+                            "hotel": hotel["name"],
+                            "platform": platform,
+                            "status": "error",
+                            "price": None,
+                            "currency": "NOK" if platform == "官网直订" else CURRENCY,
+                            "remaining": None,
+                            "room_name": None,
+                            "note": f"抓取异常: {str(exc)[:100]}",
+                            "url": url,
+                        }
+                    )
+                finally:
+                    page.close()
 
         browser.close()
     return results
 
 
-def fetch_serpapi_google_hotels(
-    api_key: str, cached_token: Optional[str]
+def fetch_serpapi_for_hotel(
+    api_key: str, hotel: Dict[str, Any], cached_token: Optional[str]
 ) -> tuple[List[Dict[str, Any]], Optional[str]]:
-    """通过 SerpApi Google Hotels 获取 Trip.com / Agoda 聚合报价（防反爬兜底）"""
     endpoint = "https://serpapi.com/search.json"
     params = {
         "engine": "google_hotels",
@@ -251,7 +370,7 @@ def fetch_serpapi_google_hotels(
     if cached_token:
         params["property_token"] = cached_token
     else:
-        params["q"] = f"{HOTEL_NAME} Longyearbyen"
+        params["q"] = hotel["serpapi_query"]
 
     resp = requests.get(endpoint, params=params, timeout=30)
     resp.raise_for_status()
@@ -259,8 +378,9 @@ def fetch_serpapi_google_hotels(
 
     token = cached_token
     if not token and "properties" in data and data["properties"]:
+        keyword = "102" if hotel["id"] == "gjestehuset_102" else "coal"
         for prop in data["properties"]:
-            if "102" in prop.get("name", ""):
+            if keyword in prop.get("name", "").lower():
                 token = prop.get("property_token")
                 break
         if token:
@@ -272,31 +392,44 @@ def fetch_serpapi_google_hotels(
 
     offers = data.get("prices", []) or data.get("featured_prices", [])
     parsed = []
+    allowed_sources = ["trip", "agoda", "booking", "gjestehuset", "hurtigruten", "svalbard", "coal"]
+
     for offer in offers:
         source = offer.get("source", "Unknown")
-        # 优先提取房型级报价（若 Google Hotels 返回 rooms 数组）
+        if not any(k in source.lower() for k in allowed_sources):
+            continue
+
         rooms = offer.get("rooms") or []
-        twin_room = None
+        matched_room = None
         for r in rooms:
             r_name = r.get("name", "")
-            if any(re.search(pat, r_name, re.IGNORECASE) for pat in TWIN_PATTERNS):
-                twin_room = r
-                break
+            if hotel["match_mode"] == "g102_twin":
+                if any(re.search(pat, r_name, re.IGNORECASE) for pat in G102_TWIN_PATTERNS):
+                    matched_room = r
+                    break
+            else:
+                if any(re.search(pat, r_name, re.IGNORECASE) for pat in CMC_LARGE_DIRECT_PATTERNS):
+                    matched_room = r
+                    break
 
-        if twin_room:
-            rate = twin_room.get("rate_per_night", {}).get("extracted_lowest")
-            room_label = twin_room.get("name")
-            note = "Google Hotels 聚合（已匹配双床间）"
+        if matched_room:
+            rate = matched_room.get("rate_per_night", {}).get("extracted_lowest")
+            room_label = matched_room.get("name")
+            note = "Google Hotels 聚合（已精准匹配目标房型）"
         else:
             rate = offer.get("rate_per_night", {}).get("extracted_lowest")
-            room_label = "酒店起价（请点链接确认双床间）"
+            room_label = (
+                "酒店起价（请点链接确认 13㎡ 带水池房型）"
+                if hotel["id"] == "coal_miners_cabins"
+                else "酒店起价（请点链接确认双床间）"
+            )
             note = "Google Hotels 聚合报价"
 
-        if rate is not None and any(
-            k in source.lower() for k in ["trip", "agoda", "booking", "gjestehuset"]
-        ):
+        if rate is not None:
             parsed.append(
                 {
+                    "hotel_id": hotel["id"],
+                    "hotel": hotel["name"],
                     "platform": f"GoogleHotels ({source})",
                     "status": "available",
                     "price": float(rate),
@@ -304,13 +437,15 @@ def fetch_serpapi_google_hotels(
                     "remaining": None,
                     "room_name": room_label,
                     "note": note,
-                    "url": offer.get("link") or TRIP_URL,
+                    "url": offer.get("link") or hotel["official_url"],
                 }
             )
 
     if not parsed:
         parsed.append(
             {
+                "hotel_id": hotel["id"],
+                "hotel": hotel["name"],
                 "platform": "GoogleHotels (聚合)",
                 "status": "sold_out",
                 "price": None,
@@ -318,7 +453,7 @@ def fetch_serpapi_google_hotels(
                 "remaining": 0,
                 "room_name": None,
                 "note": "Google Hotels 未返回该日期的可用报价",
-                "url": TRIP_URL,
+                "url": hotel["official_url"],
             }
         )
     return parsed, token
@@ -326,55 +461,91 @@ def fetch_serpapi_google_hotels(
 
 def load_history() -> Dict[str, Any]:
     if DATA_FILE.exists():
-        return json.loads(DATA_FILE.read_text(encoding="utf-8"))
+        data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+        meta = data.setdefault("meta", {})
+        tokens = meta.setdefault("property_tokens", {})
+        # 兼容旧版单酒店缓存 token
+        if meta.get("property_token") and "gjestehuset_102" not in tokens:
+            tokens["gjestehuset_102"] = meta["property_token"]
+        meta.setdefault("last_state", {})
+        meta["check_in"] = CHECK_IN
+        meta["check_out"] = CHECK_OUT
+        meta["hotels"] = [
+            {"id": h["id"], "name": h["name"], "room_target": h["room_target"]}
+            for h in HOTELS
+        ]
+        return data
+
     return {
         "meta": {
-            "hotel": HOTEL_NAME,
             "check_in": CHECK_IN,
             "check_out": CHECK_OUT,
-            "room_target": "双床间 (Standard Twin Room)",
             "currency": CURRENCY,
-            "property_token": None,
+            "hotels": [
+                {"id": h["id"], "name": h["name"], "room_target": h["room_target"]}
+                for h in HOTELS
+            ],
+            "property_tokens": {},
+            "last_serpapi_ts": None,
+            "last_state": {},
         },
         "records": [],
     }
 
 
-def evaluate_alerts(
-    prev_record: Optional[Dict[str, Any]], curr_results: List[Dict[str, Any]]
+def should_call_serpapi(last_ts: Optional[str], now: datetime, force: bool) -> bool:
+    if force or not last_ts:
+        return True
+    try:
+        prev = datetime.fromisoformat(last_ts.replace("Z", "+00:00"))
+        return (now - prev).total_seconds() >= SERPAPI_MIN_INTERVAL_HOURS * 3600
+    except ValueError:
+        return True
+
+
+def evaluate_and_update_state(
+    last_state: Dict[str, Any], curr_results: List[Dict[str, Any]]
 ) -> List[str]:
-    """对比上一次监控状态，只在放房、降价或余量减少时触发邮件"""
+    """基于每家酒店各平台的最后稳定状态对比，避免缓存/风控导致的重复误报"""
     alerts = []
-    prev_map = {}
-    if prev_record:
-        for item in prev_record.get("results", []):
-            prev_map[item["platform"]] = item
-
     for item in curr_results:
-        plat = item["platform"]
-        prev = prev_map.get(plat)
-        curr_status = item["status"]
-        curr_price = item["price"]
-        curr_rem = item["remaining"]
+        if item.get("cached"):
+            continue
+        key = f"{item['hotel_id']}||{item['platform']}"
+        prev = last_state.get(key)
+        status = item["status"]
+        price = item["price"]
+        rem = item["remaining"]
+        curr = item["currency"]
+        label = f"{item['hotel']} · {item['platform']}"
 
-        if curr_status == "available":
+        if status == "available":
             if not prev or prev.get("status") != "available":
-                rem_txt = f"（仅剩 {curr_rem} 间）" if curr_rem else ""
+                rem_txt = f"（仅剩 {rem} 间）" if rem else ""
                 alerts.append(
-                    f"🎉 [{plat}] 检测到放房！价格: {curr_price} {CURRENCY} {rem_txt}"
+                    f"🎉 [{label}] 检测到放房！价格: {price} {curr} {rem_txt} — {item.get('room_name') or ''}"
                 )
             else:
                 prev_price = prev.get("price")
-                if prev_price and curr_price and curr_price < prev_price:
-                    diff = round(prev_price - curr_price, 2)
+                if prev_price and price and prev.get("currency") == curr and price < prev_price:
+                    diff = round(prev_price - price, 2)
                     alerts.append(
-                        f"📉 [{plat}] 降价提醒：{prev_price} → {curr_price} {CURRENCY}（降 {diff}）"
+                        f"📉 [{label}] 降价提醒：{prev_price} → {price} {curr}（降 {diff}）"
                     )
                 prev_rem = prev.get("remaining")
-                if prev_rem and curr_rem and curr_rem < prev_rem:
+                if prev_rem and rem and rem < prev_rem:
                     alerts.append(
-                        f"⚠️ [{plat}] 余量减少：从 {prev_rem} 间降至仅剩 {curr_rem} 间"
+                        f"⚠️ [{label}] 余量减少：从 {prev_rem} 间降至仅剩 {rem} 间"
                     )
+
+        # 仅在有效状态时更新基准，临时风控/异常不覆盖历史记忆
+        if status in ("available", "sold_out"):
+            last_state[key] = {
+                "status": status,
+                "price": price,
+                "currency": curr,
+                "remaining": rem,
+            }
     return alerts
 
 
@@ -395,6 +566,7 @@ def send_email(subject: str, alerts: List[str], results: List[Dict[str, Any]]) -
         rem_str = f"{r['remaining']} 间" if r["remaining"] is not None else "-"
         rows_html += (
             f"<tr>"
+            f"<td style='padding:8px;border:1px solid #ddd;'><b>{r['hotel']}</b></td>"
             f"<td style='padding:8px;border:1px solid #ddd;'>{r['platform']}</td>"
             f"<td style='padding:8px;border:1px solid #ddd;'>{r['status']}</td>"
             f"<td style='padding:8px;border:1px solid #ddd;'><b>{price_str}</b></td>"
@@ -404,14 +576,23 @@ def send_email(subject: str, alerts: List[str], results: List[Dict[str, Any]]) -
         )
 
     alert_list_html = "".join(f"<li>{a}</li>" for a in alerts) or "<li>手动触发测试通知</li>"
+    links_html = "".join(
+        f"<p><b>{h['name']}</b>："
+        + " · ".join(f"<a href='{u}'>{p}</a>" for p, u in h["urls"].items())
+        + (f" · <a href='{h['official_url']}'>酒店官网</a>" if "官网直订" not in h["urls"] else "")
+        + "</p>"
+        for h in HOTELS
+    )
+
     html_body = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1e293b;">
-      <h2>🏨 {HOTEL_NAME} 双床间监控提醒</h2>
+      <h2>❄️ 朗伊尔城双酒店监控提醒</h2>
       <p><b>入住日期：</b>{CHECK_IN} → {CHECK_OUT}（1晚，{ADULTS}人）</p>
       <ul>{alert_list_html}</ul>
-      <table style="border-collapse:collapse; width:100%; margin:16px 0; font-size:14px;">
+      <table style="border-collapse:collapse; width:100%; margin:16px 0; font-size:13px;">
         <thead>
           <tr style="background:#f1f5f9;">
+            <th style="padding:8px;border:1px solid #ddd;text-align:left;">酒店</th>
             <th style="padding:8px;border:1px solid #ddd;text-align:left;">平台</th>
             <th style="padding:8px;border:1px solid #ddd;text-align:left;">状态</th>
             <th style="padding:8px;border:1px solid #ddd;text-align:left;">价格</th>
@@ -421,11 +602,7 @@ def send_email(subject: str, alerts: List[str], results: List[Dict[str, Any]]) -
         </thead>
         <tbody>{rows_html}</tbody>
       </table>
-      <p>
-        <a href="{TRIP_URL}" style="margin-right:16px;">👉 前往 Trip.com 预订</a>
-        <a href="{AGODA_URL}" style="margin-right:16px;">👉 前往 Agoda 预订</a>
-        <a href="{OFFICIAL_URL}">👉 前往酒店官网</a>
-      </p>
+      {links_html}
     </div>
     """
 
@@ -448,58 +625,17 @@ def send_email(subject: str, alerts: List[str], results: List[Dict[str, Any]]) -
 
 
 def main() -> None:
+    now_utc = datetime.now(timezone.utc)
+    timestamp = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     history = load_history()
-    prev_record = history["records"][-1] if history["records"] else None
+    force_notify = os.getenv("FORCE_NOTIFY", "false").lower() == "true"
 
-    curr_results = scrape_with_playwright()
+    curr_results = scrape_all_with_playwright()
 
     serpapi_key = os.getenv("SERPAPI_KEY", "").strip()
     if serpapi_key:
-        try:
-            serp_results, token = fetch_serpapi_google_hotels(
-                serpapi_key, history["meta"].get("property_token")
-            )
-            if token:
-                history["meta"]["property_token"] = token
-            curr_results.extend(serp_results)
-        except Exception as exc:
-            curr_results.append(
-                {
-                    "platform": "GoogleHotels (聚合)",
-                    "status": "error",
-                    "price": None,
-                    "currency": CURRENCY,
-                    "remaining": None,
-                    "room_name": None,
-                    "note": f"SerpApi 调用失败: {str(exc)[:100]}",
-                    "url": TRIP_URL,
-                }
-            )
-
-    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    record = {"timestamp": timestamp, "results": curr_results}
-
-    alerts = evaluate_alerts(prev_record, curr_results)
-    force_notify = os.getenv("FORCE_NOTIFY", "false").lower() == "true"
-
-    if alerts or force_notify:
-        subject = (
-            f"【放房/降价提醒】Gjestehuset 102 双床间 ({CHECK_IN})"
-            if alerts
-            else f"【监控测试】Gjestehuset 102 双床间状态报告 ({CHECK_IN})"
-        )
-        send_email(subject, alerts, curr_results)
-    else:
-        print("本次无放房或降价变动，不发送邮件。")
-
-    history["records"].append(record)
-    history["records"] = history["records"][-MAX_HISTORY:]
-    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-    DATA_FILE.write_text(
-        json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    print(json.dumps(record, ensure_ascii=False, indent=2))
-
-
-if __name__ == "__main__":
-    main()
+        if should_call_serpapi(history["meta"].get("last_serpapi_ts"), now_utc, force_notify):
+            for hotel in HOTELS:
+                try:
+                    cached_token = history["meta"]["property_tokens"].get(hotel["id"])
+                    serp_results, token
