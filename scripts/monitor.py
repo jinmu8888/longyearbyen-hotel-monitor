@@ -311,7 +311,8 @@ def scrape_g102_official(context, hotel: Dict[str, Any], url: str) -> Dict[str, 
         body_text = page.inner_text("body")
         lower_text = body_text.lower()
         print(f"[DEBUG G102官网] URL={page.url}")
-        print(f"[DEBUG G102官网] 文本前450字={re.sub(r'\\s+', ' ', body_text)[:450]}")
+        preview_g102 = re.sub(r"\s+", " ", body_text)[:450]
+        print(f"[DEBUG G102官网] 文本前450字={preview_g102}")
 
         date_confirmed = (
             re.search(r"feb\s*17|17\s*feb|2027-02-17", lower_text) is not None
@@ -435,8 +436,9 @@ def analyze_cmc_official(body_text: str, hotel: Dict[str, Any], url: str) -> Dic
         # 截断在下一个房型名称之前，防止抓到别的房型价格
         next_room = CMC_NEXT_ROOM_RE.search(raw_chunk, pos=30)
         card_text = raw_chunk[: next_room.start()] if next_room else raw_chunk
-        print(f"[DEBUG CMC官网] Large Twin 卡片={re.sub(r'\\s+', ' ', card_text)[:350]}")
-
+        card_preview = re.sub(r"\s+", " ", card_text)[:350]
+        print(f"[DEBUG CMC官网] Large Twin 卡片={card_preview}")
+        
         if any(k in card_text[:220].lower() for k in SOLD_OUT_KEYWORDS):
             continue
 
