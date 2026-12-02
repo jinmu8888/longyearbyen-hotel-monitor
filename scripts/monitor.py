@@ -125,7 +125,6 @@ SOLD_OUT_KEYWORDS = [
     "change dates",
     "try different dates",
     "unavailable for your dates",
-    "not available",
     "已售罄",
     "已订完",
     "无房",
@@ -155,14 +154,17 @@ def parse_all_prices(text: str) -> List[tuple[float, str]]:
         (num_pat + r"\s*(NOK|kr)\b", "NOK"),
         (r"(EUR|€)\s*" + num_pat, "EUR"),
         (num_pat + r"\s*(EUR|€)", "EUR"),
+        (r"(GBP|£)\s*" + num_pat, "GBP"),
+        (num_pat + r"\s*(GBP|£)", "GBP"),
         (r"(CNY|RMB|¥|￥)\s*" + num_pat, "CNY"),
         (num_pat + r"\s*(CNY|RMB|元)", "CNY"),
         (r"(USD|\$)\s*" + num_pat, "USD"),
+        (num_pat + r"\s*USD\b", "USD"),
     ]
     candidates = []
     for pat, curr in patterns:
         for m in re.finditer(pat, text, re.IGNORECASE):
-            raw_num = m.group(2) if (m.group(1).isalpha() or m.group(1) in "¥￥€$") else m.group(1)
+            raw_num = m.group(2) if (m.group(1).isalpha() or m.group(1) in "¥￥€$£") else m.group(1)
             val = clean_price_number(raw_num)
             if val is not None and val >= 50:
                 candidates.append((val, curr))
