@@ -34,7 +34,7 @@ G102_NO_AVAIL_URL = (
 )
 CMC_OFFICIAL_URL = (
     f"https://hurtigrutensvalbard.com/en/book/room"
-    f"?mode=hotel&hotelId=LYRCMC&from={CHECK_IN}&to={CHECK_OUT}"
+    f"?mode=hotel&hotelId=LYRCMC&from={CHECK_IN}&to={CHECK_OUT}&type=hotel"
 )
 
 HOTELS = [
@@ -202,6 +202,7 @@ def parse_remaining_from_text(text: str) -> Optional[int]:
 
 def dismiss_cookie_banners(page) -> None:
     selectors = [
+        "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
         "button:has-text('Accept all')",
         "button:has-text('Allow all')",
         "button:has-text('Accept cookies')",
@@ -233,11 +234,9 @@ def scrape_g102_official(context, hotel: Dict[str, Any], url: str) -> Dict[str, 
         curr_url = page.url
         body_text = page.inner_text("body")
         lower_text = body_text.lower()
-        preview = re.sub(r"\s+", " ", body_text)[:360]
-        print(f"[DEBUG G102官网] 首次URL={curr_url}")
-        print(f"[DEBUG G102官网] 文本前360字={preview}")
+        preview = re.sub(r"\s+", " ", body_text)[:260]
+        print(f"[DEBUG G102官网] URL={curr_url} | 摘要={preview}")
 
-        # 情况 1：官网直接跳到 no-availability 或明确提示所选日期无房
         if (
             "no-availability" in curr_url.lower()
             or "no rooms available for the selected dates" in lower_text
@@ -256,7 +255,6 @@ def scrape_g102_official(context, hotel: Dict[str, Any], url: str) -> Dict[str, 
                 "url": curr_url,
             }
 
-        # 情况 2：/en/accommodation/list?... 直接带出 2/17 房型列表
         if "haven't selected any dates" not in lower_text and re.search(
             r"feb\s*17|17\s*feb|2027-02-17", lower_text
         ):
@@ -304,7 +302,6 @@ def scrape_g102_official(context, hotel: Dict[str, Any], url: str) -> Dict[str, 
                 "url": curr_url,
             }
 
-        # 情况 3：若 /list 不直接吃参数，直接访问带周历表的页面并读取 2/17 这一列（第4格）
         page.goto(G102_NO_AVAIL_URL, wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(5500)
         cal_text = page.inner_text("body")
@@ -321,7 +318,6 @@ def scrape_g102_official(context, hotel: Dict[str, Any], url: str) -> Dict[str, 
                 row_chunk,
                 re.IGNORECASE,
             )
-            print(f"[DEBUG G102官网周历] 双床间7天格={cells}")
             if len(cells) >= 4:
                 feb17_cell = cells[3].strip()
                 if "not available" in feb17_cell.lower():
@@ -393,17 +389,77 @@ def is_cmc_target_date(when_text: str) -> bool:
     return re.search(r"02[./-]17|17[./-]02|feb(?:ruary)?\s*17|17\s*feb", when_text, re.IGNORECASE) is not None
 
 
-def try_set_cmc_dates_via_ui(page) -> None:
-    """当 URL 参数被官网忽略时，通过点击 When 日期控件切换到 2027-02-17 -> 2027-02-18"""
+def _collect_json_prices(obj: Any, inherited_curr: str, found: List[tuple[float, str]]) -> None:
+    if isinstance(obj, dict):
+        curr = inherited_curr
+        for ck in ("currency", "currencyCode", "Currency", "CurrencyCode"):
+            if isinstance(obj.get(ck), str) and len(obj[ck].strip()) == 3:
+                curr = obj[ck].strip().upper()
+                break
+        for k, v in obj.items():
+            kl = k.lower()
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                is_price_key = any(p in kl for p in ("price", "amount", "rate", "total", "cost"))
+                is_bad_key = any(
+                    b in kl
+                    for b in ("id", "code", "count", "index", "tax", "fee", "discount", "area", "size", "guest", "person", "night", "day", "qty", "quantity", "percent")
+                )
+                if is_price_key and not is_bad_key and 50 <= float(v) <= 50000:
+                    found.append((round(float(v), 2), curr))
+            elif isinstance(v, (dict, list)):
+                _collect_json_prices(v, curr, found)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_json_prices(item, inherited_curr, found)
+
+
+def _find_large_twin_in_json(obj: Any, inherited_curr: str, out: List[Dict[str, Any]]) -> None:
+    if isinstance(obj, dict):
+        curr = inherited_curr
+        for ck in ("currency", "currencyCode", "Currency", "CurrencyCode"):
+            if isinstance(obj.get(ck), str) and len(obj[ck].strip()) == 3:
+                curr = obj[ck].strip().upper()
+                break
+
+        direct_strings = " ".join(str(v) for v in obj.values() if isinstance(v, str))
+        if re.search(r"large\s+twin", direct_strings, re.IGNORECASE):
+            sold_out = False
+            for bk in ("available", "isAvailable", "bookable", "isBookable"):
+                if obj.get(bk) is False:
+                    sold_out = True
+            for sk in ("soldOut", "isSoldOut"):
+                if obj.get(sk) is True:
+                    sold_out = True
+            for qk in ("availableRooms", "availability", "roomsLeft", "allotment"):
+                if isinstance(obj.get(qk), (int, float)) and obj[qk] <= 0:
+                    sold_out = True
+
+            prices: List[tuple[float, str]] = []
+            _collect_json_prices(obj, curr, prices)
+            out.append({"sold_out": sold_out, "prices": prices})
+            return
+
+        for v in obj.values():
+            if isinstance(v, (dict, list)):
+                _find_large_twin_in_json(v, curr, out)
+    elif isinstance(obj, list):
+        for item in obj:
+            _find_large_twin_in_json(item, inherited_curr, out)
+
+
+def try_set_cmc_dates_via_ui(page, when_str: str) -> None:
+    """点击实际显示的日期文字（如 12.02 - 12.05）并翻到 2027 年 2 月 17-18 日"""
     opened = False
-    for sel in [
-        "button:has-text('When')",
-        "[class*='when' i]",
-        "[class*='date' i]:has-text('.')",
-        "text=When",
-    ]:
+    click_candidates = []
+    if when_str:
+        click_candidates.append(page.get_by_text(when_str, exact=False).first)
+    click_candidates.extend([
+        page.locator("text=/\\d{2}\\.\\d{2}\\s*-\\s*\\d{2}\\.\\d{2}/").first,
+        page.locator("[data-testid*='date' i]").first,
+        page.locator("button:has-text('When')").first,
+    ])
+    for loc in click_candidates:
         try:
-            loc = page.locator(sel).first
             if loc.is_visible(timeout=1200):
                 loc.click(timeout=2000)
                 page.wait_for_timeout(1200)
@@ -415,7 +471,6 @@ def try_set_cmc_dates_via_ui(page) -> None:
     if not opened:
         return
 
-    # 翻月直到出现 February 2027
     for _ in range(18):
         txt = page.inner_text("body")
         if re.search(r"february\s*2027|feb\s*2027", txt, re.IGNORECASE):
@@ -441,7 +496,6 @@ def try_set_cmc_dates_via_ui(page) -> None:
         if not moved:
             break
 
-    # 点击 17 日和 18 日
     for day_num, iso_date in [("17", CHECK_IN), ("18", CHECK_OUT)]:
         clicked = False
         for d_sel in [
@@ -468,11 +522,7 @@ def try_set_cmc_dates_via_ui(page) -> None:
             except Exception:
                 pass
 
-    # 点击 Check availability
-    for btn_sel in [
-        "button:has-text('Check availability')",
-        "text=Check availability",
-    ]:
+    for btn_sel in ["button:has-text('Check availability')", "text=Check availability"]:
         try:
             cb = page.locator(btn_sel).first
             if cb.is_visible(timeout=1500):
@@ -483,33 +533,156 @@ def try_set_cmc_dates_via_ui(page) -> None:
             continue
 
 
+def replay_cmc_api_for_target_date(
+    page, captured_api: List[Dict[str, Any]], hotel: Dict[str, Any], url: str
+) -> Optional[Dict[str, Any]]:
+    """当官网前端强制重置地址栏为默认日期时，直接重放捕获到的房态 JSON 接口并替换日期"""
+    m_from = re.search(r"from=(\d{4}-\d{2}-\d{2})", page.url)
+    m_to = re.search(r"to=(\d{4}-\d{2}-\d{2})", page.url)
+    if not (m_from and m_to):
+        return None
+    def_from, def_to = m_from.group(1), m_to.group(1)
+
+    js_fetch = """
+    async ({url, method, body, contentType}) => {
+      const opts = { method, credentials: 'include', headers: {} };
+      if (contentType) opts.headers['Content-Type'] = contentType;
+      if (body && method !== 'GET' && method !== 'HEAD') opts.body = body;
+      const r = await fetch(url, opts);
+      const text = await r.text();
+      return { ok: r.ok, status: r.status, text };
+    }
+    """
+
+    for req_info in captured_api:
+        req_url = req_info["url"]
+        req_body = req_info.get("post_data") or ""
+        if def_from not in req_url and def_from not in req_body:
+            continue
+
+        new_url = req_url.replace(def_from, CHECK_IN).replace(def_to, CHECK_OUT)
+        new_body = req_body.replace(def_from, CHECK_IN).replace(def_to, CHECK_OUT) if req_body else None
+        print(f"[DEBUG CMC API重放] {req_info['method']} {new_url[:180]}")
+
+        try:
+            res = page.evaluate(
+                js_fetch,
+                {
+                    "url": new_url,
+                    "method": req_info["method"],
+                    "body": new_body,
+                    "contentType": req_info.get("content_type"),
+                },
+            )
+            if not res.get("ok"):
+                continue
+            data = json.loads(res["text"])
+            found_rooms: List[Dict[str, Any]] = []
+            _find_large_twin_in_json(data, "EUR", found_rooms)
+            if not found_rooms:
+                continue
+
+            avail_prices = [p for r in found_rooms if not r["sold_out"] for p in r["prices"]]
+            if avail_prices:
+                low_p, low_c = min(avail_prices, key=lambda x: x[0])
+                high_p, _ = max(avail_prices, key=lambda x: x[0])
+                note = (
+                    f"官网接口实时价（含早）：预付 {low_p} / 到店付 {high_p} {low_c}"
+                    if high_p > low_p
+                    else f"官网接口实时价（含早）：{low_p} {low_c}"
+                )
+                return {
+                    "hotel_id": hotel["id"],
+                    "hotel": hotel["name"],
+                    "platform": "官网直订",
+                    "status": "available",
+                    "price": low_p,
+                    "currency": low_c,
+                    "remaining": None,
+                    "room_name": "Large Twin Room (13㎡带水池)",
+                    "note": note,
+                    "url": url,
+                }
+            return {
+                "hotel_id": hotel["id"],
+                "hotel": hotel["name"],
+                "platform": "官网直订",
+                "status": "sold_out",
+                "price": None,
+                "currency": "EUR",
+                "remaining": 0,
+                "room_name": hotel["room_target"],
+                "note": "官网接口确认 2/17 Large Twin Room 无房",
+                "url": url,
+            }
+        except Exception as exc:
+            print(f"[DEBUG CMC API重放失败] {str(exc)[:100]}")
+    return None
+
+
 def scrape_cmc_official(context, hotel: Dict[str, Any], url: str) -> Dict[str, Any]:
-    """Coal Miners' Cabins 官网直订：强制校验日期为 2/17-2/18，防止抓到默认3晚价"""
+    """Coal Miners' Cabins 官网直订：带 type=hotel 直达 + UI切换 + JSON接口重放三重保障"""
     page = context.new_page()
+    captured_api: List[Dict[str, Any]] = []
+
+    def on_response(resp):
+        try:
+            ct = resp.headers.get("content-type", "")
+            if "json" not in ct.lower():
+                return
+            req = resp.request
+            r_url = resp.url
+            r_body = req.post_data or ""
+            combined = (r_url + " " + r_body).lower()
+            if any(k in combined for k in ("lyrcmc", "room", "avail", "hotel", "book", "2026-", "2027-")):
+                captured_api.append(
+                    {
+                        "url": r_url,
+                        "method": req.method,
+                        "post_data": r_body,
+                        "content_type": req.headers.get("content-type"),
+                    }
+                )
+        except Exception:
+            pass
+
+    page.on("response", on_response)
+
     try:
         page.goto(url, wait_until="domcontentloaded", timeout=45000)
-        page.wait_for_timeout(7000)
+        page.wait_for_timeout(7500)
         dismiss_cookie_banners(page)
         page.wait_for_timeout(1500)
 
         body_text = page.inner_text("body")
         when_str = extract_cmc_when_text(body_text)
-        print(f"[DEBUG CMC官网] 首次URL={page.url} | When={when_str}")
+        print(f"[DEBUG CMC官网] 首次URL={page.url} | When={when_str} | 捕获JSON数={len(captured_api)}")
 
-        # 若首次加载被 Cookie/地区初始化重置了日期，尝试二次带参访问
         if not is_cmc_target_date(when_str):
-            page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            page.wait_for_timeout(7000)
-            body_text = page.inner_text("body")
-            when_str = extract_cmc_when_text(body_text)
-            print(f"[DEBUG CMC官网] 二次加载URL={page.url} | When={when_str}")
-
-        # 若仍不是目标日期，尝试模拟点击日期控件
-        if not is_cmc_target_date(when_str):
-            try_set_cmc_dates_via_ui(page)
+            try_set_cmc_dates_via_ui(page, when_str)
             body_text = page.inner_text("body")
             when_str = extract_cmc_when_text(body_text)
             print(f"[DEBUG CMC官网] UI切换后URL={page.url} | When={when_str}")
+
+        # 若页面日期仍被重置为默认 3 晚，尝试直接重放捕获到的后端房态 JSON 接口
+        if not is_cmc_target_date(when_str):
+            api_urls = [c["url"][:140] for c in captured_api[:8]]
+            print(f"[DEBUG CMC API列表] {api_urls}")
+            replayed = replay_cmc_api_for_target_date(page, captured_api, hotel, url)
+            if replayed:
+                return replayed
+            return {
+                "hotel_id": hotel["id"],
+                "hotel": hotel["name"],
+                "platform": "官网直订",
+                "status": "unknown",
+                "price": None,
+                "currency": "EUR",
+                "remaining": None,
+                "room_name": None,
+                "note": f"官网日期停留在 {when_str or '默认日期'}（已拦截防误报，详见日志API列表）",
+                "url": url,
+            }
 
         page.mouse.wheel(0, 1200)
         page.wait_for_timeout(2000)
@@ -530,28 +703,12 @@ def scrape_cmc_official(context, hotel: Dict[str, Any], url: str) -> Dict[str, A
                 "url": url,
             }
 
-        # 日期防误报锁：如果仍停留在默认日期（如 12.02 - 12.05），绝不把错误日期的价格当成 2/17
-        when_str = extract_cmc_when_text(body_text)
-        if when_str and not is_cmc_target_date(when_str):
-            return {
-                "hotel_id": hotel["id"],
-                "hotel": hotel["name"],
-                "platform": "官网直订",
-                "status": "unknown",
-                "price": None,
-                "currency": "EUR",
-                "remaining": None,
-                "room_name": None,
-                "note": f"官网日期仍停留在 {when_str}（未切到 2/17，已拦截防误报）",
-                "url": url,
-            }
-
         matches = []
         for m in re.finditer(r"large\s+twin\s+room", body_text, re.IGNORECASE):
             raw_chunk = body_text[m.start() : m.start() + 1200]
             next_room = CMC_NEXT_ROOM_RE.search(raw_chunk, pos=30)
             card_text = raw_chunk[: next_room.start()] if next_room else raw_chunk
-            card_preview = re.sub(r"\s+", " ", card_text)[:420]
+            card_preview = re.sub(r"\s+", " ", card_text)[:360]
             print(f"[DEBUG CMC官网] Large Twin 卡片={card_preview}")
 
             if any(k in card_text[:220].lower() for k in SOLD_OUT_KEYWORDS):
@@ -719,6 +876,11 @@ def analyze_ota_page(body_text: str, hotel: Dict[str, Any], platform: str, url: 
             "url": url,
         }
 
+    if hotel["id"] == "coal_miners_cabins" and platform == "Agoda":
+        twin_idx = lower_text.find("twin")
+        agoda_dbg = re.sub(r"\s+", " ", body_text[max(0, twin_idx - 40) : twin_idx + 320]) if twin_idx >= 0 else re.sub(r"\s+", " ", body_text)[:260]
+        print(f"[DEBUG Agoda CMC] 匹配数={len(matches)} | 片段={agoda_dbg}")
+
     if any(k in lower_text for k in SOLD_OUT_KEYWORDS) or matches:
         return {
             "hotel_id": hotel["id"],
@@ -749,41 +911,51 @@ def analyze_ota_page(body_text: str, hotel: Dict[str, Any], platform: str, url: 
 
 def scrape_all_with_playwright() -> List[Dict[str, Any]]:
     results = []
+    ua = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    )
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
             args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
         )
-        # en-IE 为英文 + 欧元区习惯，配合挪威时区减少币种与日期偏移
-        context = browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
+        # 欧洲语区给挪威酒店官网，减少日期与币种偏移
+        eu_context = browser.new_context(
+            user_agent=ua,
             viewport={"width": 1366, "height": 900},
             locale="en-IE",
             timezone_id="Europe/Oslo",
             extra_http_headers={"Accept-Language": "en-IE,en;q=0.9"},
         )
-        context.add_init_script(
+        eu_context.add_init_script(
+            "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+        )
+
+        # 美区语区给 Agoda / Trip.com（与之前稳定抓出 134 USD 的环境保持一致）
+        us_context = browser.new_context(
+            user_agent=ua,
+            viewport={"width": 1366, "height": 900},
+            locale="en-US",
+        )
+        us_context.add_init_script(
             "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
         )
 
         for hotel in HOTELS:
             for platform, url in hotel["urls"].items():
                 if hotel["id"] == "gjestehuset_102" and platform == "官网直订":
-                    results.append(scrape_g102_official(context, hotel, url))
+                    results.append(scrape_g102_official(eu_context, hotel, url))
                     continue
                 if hotel["id"] == "coal_miners_cabins" and platform == "官网直订":
-                    results.append(scrape_cmc_official(context, hotel, url))
+                    results.append(scrape_cmc_official(eu_context, hotel, url))
                     continue
 
-                page = context.new_page()
+                page = us_context.new_page()
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=45000)
                     page.wait_for_timeout(8500)
-                    dismiss_cookie_banners(page)
                     page.mouse.wheel(0, 1400)
                     page.wait_for_timeout(3000)
                     body_text = page.inner_text("body")
