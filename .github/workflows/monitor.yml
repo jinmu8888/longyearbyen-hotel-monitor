@@ -1,0 +1,54 @@
+name: Monitor Gjestehuset 102 Twin Room
+
+on:
+  schedule:
+    # 每 3 小时自动执行一次（约 240 次/月，恰好落在 SerpApi 250 次免费额度内）
+    # 如果只用 Playwright 不配 SerpApi，可改为 '0 * * * *'（每小时一次）
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      force_notify:
+        description: "强制发送一封测试邮件（true/false）"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+
+jobs:
+  check-room:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Run hotel monitor
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          CURRENCY: "CNY"
+          FORCE_NOTIFY: ${{ github.event.inputs.force_notify || 'false' }}
+        run: python scripts/monitor.py
+
+      - name: Commit updated data to GitHub Pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/data/history.json
+          git diff --cached --quiet || git commit -m "chore: update room monitor data [skip ci]"
+          git push
