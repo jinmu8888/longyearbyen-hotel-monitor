@@ -1,0 +1,37 @@
+{
+  "meta": {
+    "hotel": "Gjestehuset 102",
+    "check_in": "2027-02-17",
+    "check_out": "2027-02-18",
+    "room_target": "双床间 (Standard Twin Room)",
+    "currency": "CNY",
+    "property_token": null
+  },
+  "records": [
+    {
+      "timestamp": "2026-12-02T21:55:09Z",
+      "results": [
+        {
+          "platform": "Trip.com",
+          "status": "unknown",
+          "price": null,
+          "currency": "CNY",
+          "remaining": null,
+          "room_name": null,
+          "note": "页面已打开但未匹配到双床间字段",
+          "url": "https://www.trip.com/hotels/longyearbyen-hotel-detail-4381126/gjestehuset-102/?checkIn=2027-02-17&checkOut=2027-02-18&adult=2&crn=1&curr=CNY"
+        },
+        {
+          "platform": "Agoda",
+          "status": "sold_out",
+          "price": null,
+          "currency": "CNY",
+          "remaining": 0,
+          "room_name": "Standard Twin Room",
+          "note": "该日期双床间暂无可订房源",
+          "url": "https://www.agoda.com/gjestehuset-102/hotel/longyearbyen-no.html?checkIn=2027-02-17&los=1&rooms=1&adults=2&currencyCode=CNY"
+        }
+      ]
+    }
+  ]
+}
