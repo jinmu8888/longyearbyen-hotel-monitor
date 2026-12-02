@@ -16,8 +16,10 @@ from playwright.sync_api import sync_playwright
 CHECK_IN = "2027-02-17"
 CHECK_OUT = "2027-02-18"
 ADULTS = 2
-CURRENCY = os.getenv("CURRENCY", "CNY")  # Trip/Agoda/GoogleHotels 显示币种
+CURRENCY = os.getenv("CURRENCY", "CNY")  # 如需减少汇率换算，可在 monitor.yml 改为 "NOK"
 SERPAPI_MIN_INTERVAL_HOURS = 5.5  # 2 家酒店每 6 小时调一次 ≈ 240 次/月（不超 250 免费额度）
+PRICE_DROP_THRESHOLD = 0.03  # 累计降幅达到 3% 以上才发降价提醒（过滤日常汇率波动）
+DASHBOARD_URL = "https://jinmu8888.github.io/longyearbyen-hotel-monitor/"
 
 DATA_FILE = Path("docs/data/history.json")
 MAX_HISTORY = 500
@@ -204,7 +206,6 @@ def analyze_page(body_text: str, hotel: Dict[str, Any], platform: str, url: str)
                     }
                 )
     else:
-        # Coal Miners' Cabins: 严格匹配 13㎡/15㎡ 带水池 Large Twin，排除 10㎡ Economy/Standard
         for pat in CMC_LARGE_DIRECT_PATTERNS:
             for m in re.finditer(pat, body_text, re.IGNORECASE):
                 snippet = body_text[m.start() : m.start() + 550]
@@ -225,10 +226,8 @@ def analyze_page(body_text: str, hotel: Dict[str, Any], platform: str, url: str)
                 for m in re.finditer(pat, body_text, re.IGNORECASE):
                     prefix = body_text[max(0, m.start() - 60) : m.start() + 80]
                     snippet = body_text[m.start() : m.start() + 550]
-                    # 排除 Economy / Standard / 9㎡ / 10㎡ 无水池房型
                     if CMC_EXCLUDE_RE.search(prefix) or CMC_EXCLUDE_RE.search(snippet[:200]):
                         continue
-                    # 必须带有 13㎡ / 15㎡ / Large / sink 等特征才认定为带水池房型
                     if not CMC_SINK_OR_13M2_RE.search(snippet[:320]):
                         continue
                     head_sold_out = any(k in snippet[:260].lower() for k in SOLD_OUT_KEYWORDS)
@@ -392,7 +391,8 @@ def fetch_serpapi_for_hotel(
 
     offers = data.get("prices", []) or data.get("featured_prices", [])
     parsed = []
-    allowed_sources = ["trip", "agoda", "booking", "gjestehuset", "hurtigruten", "svalbard", "coal"]
+    # 使用 trip.com 精确匹配，避免混入 Etrip.net
+    allowed_sources = ["trip.com", "ctrip", "agoda", "booking", "gjestehuset", "hurtigruten", "svalbard", "coal"]
 
     for offer in offers:
         source = offer.get("source", "Unknown")
@@ -464,7 +464,6 @@ def load_history() -> Dict[str, Any]:
         data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
         meta = data.setdefault("meta", {})
         tokens = meta.setdefault("property_tokens", {})
-        # 兼容旧版单酒店缓存 token
         if meta.get("property_token") and "gjestehuset_102" not in tokens:
             tokens["gjestehuset_102"] = meta["property_token"]
         meta.setdefault("last_state", {})
@@ -506,7 +505,7 @@ def should_call_serpapi(last_ts: Optional[str], now: datetime, force: bool) -> b
 def evaluate_and_update_state(
     last_state: Dict[str, Any], curr_results: List[Dict[str, Any]]
 ) -> List[str]:
-    """基于每家酒店各平台的最后稳定状态对比，避免缓存/风控导致的重复误报"""
+    """以“上次通知价 (ref_price)”为基准，降幅达到阈值才提醒，避免汇率抖动误报"""
     alerts = []
     for item in curr_results:
         if item.get("cached"):
@@ -525,26 +524,45 @@ def evaluate_and_update_state(
                 alerts.append(
                     f"🎉 [{label}] 检测到放房！价格: {price} {curr} {rem_txt} — {item.get('room_name') or ''}"
                 )
+                new_ref_price = price
             else:
-                prev_price = prev.get("price")
-                if prev_price and price and prev.get("currency") == curr and price < prev_price:
-                    diff = round(prev_price - price, 2)
-                    alerts.append(
-                        f"📉 [{label}] 降价提醒：{prev_price} → {price} {curr}（降 {diff}）"
-                    )
+                ref_price = prev.get("ref_price")
+                if ref_price is None:
+                    ref_price = prev.get("price")
+                new_ref_price = ref_price if ref_price is not None else price
+
+                if ref_price and price and prev.get("currency") == curr:
+                    drop_pct = (ref_price - price) / ref_price
+                    if drop_pct >= PRICE_DROP_THRESHOLD:
+                        diff = round(ref_price - price, 2)
+                        alerts.append(
+                            f"📉 [{label}] 降价提醒：{ref_price} → {price} {curr}（降 {diff}，约 -{drop_pct * 100:.1f}%）"
+                        )
+                        new_ref_price = price
+                elif price and prev.get("currency") != curr:
+                    # 币种变化时重置基准价，避免误报
+                    new_ref_price = price
+
                 prev_rem = prev.get("remaining")
                 if prev_rem and rem and rem < prev_rem:
                     alerts.append(
                         f"⚠️ [{label}] 余量减少：从 {prev_rem} 间降至仅剩 {rem} 间"
                     )
 
-        # 仅在有效状态时更新基准，临时风控/异常不覆盖历史记忆
-        if status in ("available", "sold_out"):
             last_state[key] = {
                 "status": status,
                 "price": price,
+                "ref_price": new_ref_price,
                 "currency": curr,
                 "remaining": rem,
+            }
+        elif status == "sold_out":
+            last_state[key] = {
+                "status": status,
+                "price": None,
+                "ref_price": None,
+                "currency": curr,
+                "remaining": 0,
             }
     return alerts
 
@@ -603,6 +621,11 @@ def send_email(subject: str, alerts: List[str], results: List[Dict[str, Any]]) -
         <tbody>{rows_html}</tbody>
       </table>
       {links_html}
+      <div style="margin-top:20px; padding-top:14px; border-top:1px solid #e2e8f0;">
+        <a href="{DASHBOARD_URL}" style="display:inline-block; padding:10px 18px; background:#1d4ed8; color:#ffffff; text-decoration:none; border-radius:8px; font-weight:600; font-size:14px;">
+          📊 打开实时监控看板
+        </a>
+      </div>
     </div>
     """
 
@@ -659,7 +682,6 @@ def main() -> None:
                     )
             history["meta"]["last_serpapi_ts"] = timestamp
         else:
-            # 本轮跳过 SerpApi 以省额度，沿用上一条记录中的聚合展示结果
             if history["records"]:
                 prev_serp = [
                     r for r in history["records"][-1].get("results", [])
