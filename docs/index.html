@@ -132,7 +132,7 @@
 
     async function init() {
       try {
-        const res = await fetch(`./data/history.json?t=${Date.now()}`);
+        const res = await fetch(`https://raw.githubusercontent.com/jinmu8888/longyearbyen-hotel-monitor/main/docs/data/history.json?t=${Date.now()}`);
         if (!res.ok) throw new Error("尚未生成数据文件，请先在 GitHub Actions 手动运行一次任务。");
         const data = await res.json();
         const records = data.records || [];
