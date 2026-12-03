@@ -2,9 +2,7 @@ name: Monitor Longyearbyen Hotels
 
 on:
   schedule:
-    # 每 3 小时自动执行一次（约 240 次/月，恰好落在 SerpApi 250 次免费额度内）
-    # 如果只用 Playwright 不配 SerpApi，可改为 '0 * * * *'（每小时一次）
-    - cron: "0 */3 * * *"
+    - cron: "23 */3 * * *"
   workflow_dispatch:
     inputs:
       force_notify:
