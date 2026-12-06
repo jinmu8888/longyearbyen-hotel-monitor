@@ -4808,6 +4808,135 @@
           "cached": true
         }
       ]
+    },
+    {
+      "timestamp": "2026-12-06T20:44:14Z",
+      "results": [
+        {
+          "hotel_id": "gjestehuset_102",
+          "hotel": "Gjestehuset 102",
+          "platform": "官网直订",
+          "status": "available",
+          "price": 1467.0,
+          "currency": "NOK",
+          "remaining": null,
+          "room_name": "STANDARD TWIN ROOM WITH PRIVATE SINK",
+          "note": "官网检测到 2/17 双床间可订",
+          "url": "https://book.gjestehuset102.no/en/accommodation/list?roomconfig=a2&year=2027&month=2&day=17&staylength=1"
+        },
+        {
+          "hotel_id": "gjestehuset_102",
+          "hotel": "Gjestehuset 102",
+          "platform": "Trip.com",
+          "status": "unknown",
+          "price": null,
+          "currency": "CNY",
+          "remaining": null,
+          "room_name": null,
+          "note": "页面已打开但未匹配到目标房型（可能已售罄或文案变化）",
+          "url": "https://www.trip.com/hotels/longyearbyen-hotel-detail-4381126/gjestehuset-102/?checkIn=2027-02-17&checkOut=2027-02-18&adult=2&crn=1&curr=CNY"
+        },
+        {
+          "hotel_id": "gjestehuset_102",
+          "hotel": "Gjestehuset 102",
+          "platform": "Agoda",
+          "status": "available",
+          "price": 147.0,
+          "currency": "USD",
+          "remaining": null,
+          "room_name": "Standard Twin Room with Private Sink",
+          "note": "检测到目标房型可订",
+          "url": "https://www.agoda.com/gjestehuset-102/hotel/longyearbyen-no.html?checkIn=2027-02-17&los=1&rooms=1&adults=2&currencyCode=CNY"
+        },
+        {
+          "hotel_id": "coal_miners_cabins",
+          "hotel": "Coal Miners' Cabins",
+          "platform": "官网直订",
+          "status": "available",
+          "price": 152.3,
+          "currency": "EUR",
+          "remaining": null,
+          "room_name": "Large Twin Room (13㎡带水池)",
+          "note": "官网含早：预付 152.3 / 到店付(48h免费退) 174.44 EUR",
+          "url": "https://hurtigrutensvalbard.com/en/book/room?mode=hotel&hotelId=LYRCMC&from=2027-02-17&to=2027-02-18&type=hotel"
+        },
+        {
+          "hotel_id": "coal_miners_cabins",
+          "hotel": "Coal Miners' Cabins",
+          "platform": "Trip.com",
+          "status": "unknown",
+          "price": null,
+          "currency": "CNY",
+          "remaining": null,
+          "room_name": null,
+          "note": "页面已打开但未匹配到目标房型（可能已售罄或文案变化）",
+          "url": "https://www.trip.com/hotels/longyearbyen-hotel-detail-10719318/coal-miners-cabins/?checkIn=2027-02-17&checkOut=2027-02-18&adult=2&crn=1&curr=CNY"
+        },
+        {
+          "hotel_id": "coal_miners_cabins",
+          "hotel": "Coal Miners' Cabins",
+          "platform": "Agoda",
+          "status": "available",
+          "price": 133.0,
+          "currency": "USD",
+          "remaining": null,
+          "room_name": "Twin Room (13㎡带水池)",
+          "note": "检测到目标房型可订",
+          "url": "https://www.agoda.com/coal-miners-cabins/hotel/longyearbyen-no.html?checkIn=2027-02-17&los=1&rooms=1&adults=2&currencyCode=CNY"
+        },
+        {
+          "hotel_id": "gjestehuset_102",
+          "hotel": "Gjestehuset 102",
+          "platform": "GoogleHotels (Booking.com)",
+          "status": "available",
+          "price": 1123.0,
+          "currency": "CNY",
+          "remaining": null,
+          "room_name": "酒店起价（请点链接确认双床间）",
+          "note": "Google Hotels 聚合报价 (节流缓存)",
+          "url": "https://www.google.com/travel/lodging/clk?pc=AJ0xEyhfDRsLNE1uTipzBzVVnbarujwDsHwgayatTEfT53-hkwfHNiS2owIuCmMQOLitSIIQ35nGaGWkhm-AhHKB7_3D_6asqMMfyzB3DOupJo6svEzvhoaXSY_pdpbsu6QXMBPMs9oGH847cKO4l6mctqMMkrh_ldHWrAa9Eg2kTZwNhSsJ9f30Dbb1xluvx5E651oSsQ&pcurl=https://www.booking.com/searchresults.en.html?dest_id%3D1512589%26highlighted_hotels%3D1512589%26dest_type%3Dhotel%26checkin%3D2027-02-17%26checkout%3D2027-02-18%26group_adults%3D2%26req_adults%3D2%26show_room%3D151258902_95167452_0_1_0_720003%26lang%3Den%26selected_currency%3DCNY%26exrt%3D0.67253304%26ext_price_total%3D1122.67%26ext_price_tax%3D0.00%26xfc%3DNOK%26hca%3Dm%26group_children%3D0%26req_children%3D0%26%26no_rooms%3D1%26ts%3D1796563493%26edgtid%3DUPxVn4ZNQRCDi8LrfW8ULw%26efpc%3DFmmzWhZps1pm%26utm_source%3Dmetagha%26utm_medium%3Dlocaluniversal%26utm_campaign%3DUS%26utm_term%3Dhotel-1512589%26utm_content%3Ddev-desktop_los-1_bw-73_dow-Wednesday_defdate-0_room-0_gstadt-2_rateid-public_aud-0_gacid-_mcid-10_ppa-0_clrid-0_ad-0_gstkid-0_checkin-20270217_ppt-0%26aid%3D2127486%26label%3Dmetagha-link-LUUS-hotel-1512589_dev-desktop_los-1_bw-73_dow-Wednesday_defdate-0_room-0_gstadt-2_rateid-public_aud-0_gacid-_mcid-10_ppa-0_clrid-0_ad-0_gstkid-0_checkin-20270217_ppt-0&s=ALZo0YIGqWIipV81p1kvk3ew11XX&ap=1",
+          "cached": true
+        },
+        {
+          "hotel_id": "coal_miners_cabins",
+          "hotel": "Coal Miners' Cabins",
+          "platform": "GoogleHotels (Booking.com)",
+          "status": "available",
+          "price": 1043.0,
+          "currency": "CNY",
+          "remaining": null,
+          "room_name": "酒店起价（请点链接确认 13㎡ 带水池房型）",
+          "note": "Google Hotels 聚合报价 (节流缓存)",
+          "url": "https://www.google.com/travel/lodging/clk?pc=AJ0xEyiYo5gTabl10lrd54YRyjyhv2Ir7REuorO4IWFNhDEbMNCpZxqZS9pYa6_NQ5Hdjhi0H43tE4B6ULmo46HkCStWfNhNaAryXQqKWgvpuOndr2l33pIYzCngLE2Ft_FXLlvVtSKvvFXa2abl5-8LeJf2pWzY-v88LG4PQeXThpUL0cZUblWNk0sDWYKetnj2VtnO0g&pcurl=https://www.booking.com/searchresults.en.html?dest_id%3D320946%26highlighted_hotels%3D320946%26dest_type%3Dhotel%26checkin%3D2027-02-17%26checkout%3D2027-02-18%26group_adults%3D2%26req_adults%3D2%26show_room%3D32094605_93938040_2_1_0_665675%26lang%3Den%26selected_currency%3DCNY%26exrt%3D0.67253304%26ext_price_total%3D1043.27%26ext_price_tax%3D0.00%26xfc%3DNOK%26hca%3Dm%26group_children%3D0%26req_children%3D0%26%26no_rooms%3D1%26ts%3D1796570497%26edgtid%3D24DdBzl6TkSOSTvIj7LPMg%26efpc%3DFVGyWhVRslpm%26utm_source%3Dmetagha%26utm_medium%3Dlocaluniversal%26utm_campaign%3DUS%26utm_term%3Dhotel-320946%26utm_content%3Ddev-desktop_los-1_bw-73_dow-Wednesday_defdate-0_room-0_gstadt-2_rateid-public_aud-0_gacid-_mcid-10_ppa-0_clrid-0_ad-0_gstkid-0_checkin-20270217_ppt-0%26aid%3D2127486%26label%3Dmetagha-link-LUUS-hotel-320946_dev-desktop_los-1_bw-73_dow-Wednesday_defdate-0_room-0_gstadt-2_rateid-public_aud-0_gacid-_mcid-10_ppa-0_clrid-0_ad-0_gstkid-0_checkin-20270217_ppt-0&s=ALZo0YLjgEo5v0tWVWF0hdmG9tBT&ap=1",
+          "cached": true
+        },
+        {
+          "hotel_id": "coal_miners_cabins",
+          "hotel": "Coal Miners' Cabins",
+          "platform": "GoogleHotels (Trip.com)",
+          "status": "available",
+          "price": 982.0,
+          "currency": "CNY",
+          "remaining": null,
+          "room_name": "酒店起价（请点链接确认 13㎡ 带水池房型）",
+          "note": "Google Hotels 聚合报价 (节流缓存)",
+          "url": "https://www.google.com/travel/lodging/clk?pc=AJ0xEyh96UbJJY_06bYsYPpL40O3xo76VO13Wb6nLU2sGI-S19iz1vLbErdgtHiFgm30wBu4mpBy26eTKxFJUpgXfLpEjZZrNh-7FK2DvXrlS46Dnb18b2aHw-umlawTef4y5SrbfS-2NcE3Ya8y6OWMIRp_1dpCglyY_CKU_aiuVzoHaJlKQDs&pcurl=https://us.trip.com/hotels/redirect?hotelid%3D10719318%26city%3D7398%26shoppingid%3DMuX5N3ZiLeJA%26adult%3D2%26children%3D0%26ages%3D%26checkin%3D2027-02-17%26checkout%3D2027-02-18%26curr%3DCNY%26Allianceid%3D15214%26Sid%3D1209572%26prid%3DLANG_US%26trip_sub1%3D17_02_2027_1_localuniversal_10719318_US_desktop_selected___0_0-LANG_US-landing%26hpaopts%3DH4sIAAAAAAAA_-Ny5WKSYBJi4mCUsubYt3vmNGYhRiOD-4wWW-UDOGYwXlvQx7qDkekAI9NFRluu64sLUpMcHsJZLxhntt46y7iAhVGKx7c0wtTPOCrTJ9XLUYFR413HtRtsHoxBbEZGxuZmRlEyXMyhwS6Cszik58WtlHKQAvEUYbwk1tQ83dDgjJniXYxMHoyrGNm5mA2MDAWYPjHyI5sbb2ExiYnREABuLQ6ztAAAAA%26fgt%3D1%26br%3D981.68%26tf%3D0.00%26display%3Dexavg%26locale%3Den_us%26crn%3D1%26roomid%3D851860926%26allianceid%3D15214%26sid%3D1209572&s=ALZo0YIjxstrwEQ94vqWNOISWgbD&ap=1",
+          "cached": true
+        },
+        {
+          "hotel_id": "coal_miners_cabins",
+          "hotel": "Coal Miners' Cabins",
+          "platform": "GoogleHotels (Agoda)",
+          "status": "available",
+          "price": 1043.0,
+          "currency": "CNY",
+          "remaining": null,
+          "room_name": "酒店起价（请点链接确认 13㎡ 带水池房型）",
+          "note": "Google Hotels 聚合报价 (节流缓存)",
+          "url": "https://www.google.com/travel/lodging/clk?pc=AJ0xEyjB7yZQVMkyPlGeH6ny6NxE7NeunleBAFT9zCRmsob5L-2VLA0VXV7p8sesfwpjuZ0EKKienD81SL72S0yYJadtWSJqkvhbUQ8rmq1xtuNRfBbsi1HUCQbbPtF23zPq0-PooL8fTLIBHqn6pI4rP-NNTudEAKMTrIaSSIg2IFS09bqdha9BZvAOzLR3Dg&pcurl=https://www.agoda.com/partners/partnersearch.aspx?site_id%3D1917614%26CkInDay%3D17%26CkInMonth%3D02%26CkInYear%3D2027%26CkOutDay%3D18%26campaignid%3D%26CkOutMonth%3D02%26CkOutYear%3D2027%26SearchDateType%3Dselected%26NumberOfAdults%3D2%26LT%3D73%26NumberOfChildren%3D0%26childages%3D%26NumberOfRooms%3D1%26gsite%3Dlocaluniversal%26los%3D1%26PartnerCurrency%3DNOK%26hid%3D10257353%26RoomID%3D7016502%26masterRoomId%3D%26PriceTotal%3D1043.27%26PriceTax%3D0.00%26PriceFee%3D0.00%26RatePlan%3D76ee3f3c-a40b-a07d-d5b7-5e5cb68a4e45%26UserCountry%3DUS%26Currency%3DCNY%26UserDevice%3Ddesktop%26Verif%3Dfalse%26rr%3Drow_desktop%26audience_list%3D%26mcid%3D3038%26booking_source%3Dcpc%26adType%3D0%26mpt%3DY3RDREI4clErRnd3OFZaWGVlZTlMQzVUTjRYbW1OYlk4cXF4b0NmTG1OVEtZTTlTbFdVYldrdGpVRHVsRlZqOWJ2Wm41RWRLcWFSZUVXRT0%26original_rr%3DUS%26gaClickSrc%3D%26clickType%3Dhotel%26lang%3Den%26pkgId%3DBreakfast_NoDinner_false&s=ALZo0YJktRZ0A9whT4D6Irp9wd4D&ap=1",
+          "cached": true
+        }
+      ]
     }
   ]
 }
